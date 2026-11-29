@@ -31,6 +31,7 @@ import {
   isTypingTarget,
   type EntryDialogValues
 } from "./clock-dialog";
+import { ClockTimeQueue } from "./clock-queue";
 import { mountDebugPanel } from "./debug-panel";
 import { openHelpDialog } from "./help-dialog";
 import { createStatsPanel, type StatsEntry } from "./stats-panel";
@@ -208,6 +209,32 @@ interface ClockTimeChange {
   revert: () => void;
 }
 
+// Keyboard moves and resizes are serialized per event. Rapid presses build on
+// the queued target and carry each returned revision into the next request,
+// so no increment is lost and no false conflict is created.
+const clockQueue = new ClockTimeQueue({
+  save: ({ id, start, end, expectedRevision }) =>
+    updateClock({
+      id,
+      start: start.toISOString(),
+      end: end.toISOString(),
+      expectedRevision
+    }),
+  onDrained: () => {
+    statusLine.textContent = "Clock updated";
+    calendar.refetchEvents();
+  },
+  onError: (error: unknown) => {
+    console.error(error);
+    if (error instanceof ClockUpdateError && error.status === 409) {
+      statusLine.textContent = "Org file changed on disk - reloading calendar";
+    } else {
+      statusLine.textContent = "Could not update clock";
+    }
+    calendar.refetchEvents();
+  }
+});
+
 const statsPanel = createStatsPanel({ colorForFile });
 
 const calendar = new Calendar(calendarElement, {
@@ -347,7 +374,11 @@ const calendar = new Calendar(calendarElement, {
       if (!event.shiftKey || event.ctrlKey || event.metaKey || !event.key.startsWith("Arrow")) {
         return;
       }
-      const props = info.event.extendedProps as { sourceKind?: unknown; editable?: unknown };
+      const props = info.event.extendedProps as {
+        sourceKind?: unknown;
+        editable?: unknown;
+        revision?: unknown;
+      };
       if (props.sourceKind !== "org" || props.editable === false) {
         return;
       }
@@ -366,30 +397,19 @@ const calendar = new Calendar(calendarElement, {
       event.preventDefault();
       const start = info.event.start;
       const end = info.event.end;
-      if (event.altKey) {
-        // Resize: only the end moves, so the entry becomes longer or shorter.
-        if (end.getTime() + delta <= start.getTime()) {
-          return;
-        }
-        void handleClockChange({
-          event: info.event,
-          start,
-          end: new Date(end.getTime() + delta),
-          revert: () => {}
-        });
-      } else {
-        // Move: start and end shift by the same amount, so the duration stays.
-        // The event is not moved on screen first; the refetch after a
-        // successful save shows the new time. A second press before the
-        // refetch therefore computes from the same base and saves the same
-        // target again, which is harmless.
-        void handleClockChange({
-          event: info.event,
-          start: new Date(start.getTime() + delta),
-          end: new Date(end.getTime() + delta),
-          revert: () => {}
-        });
+      const revision = props.revision;
+      if (typeof revision !== "string") {
+        return;
       }
+      // Resize changes only the end, move shifts start and end by the same
+      // amount. The queue serializes the request; the refetch after the queue
+      // drains shows the final time.
+      clockQueue.command(
+        info.event.id,
+        event.altKey ? "resize" : "move",
+        { start, end, revision },
+        delta
+      );
     });
     info.el.addEventListener("dblclick", (event: MouseEvent) => {
       event.preventDefault();

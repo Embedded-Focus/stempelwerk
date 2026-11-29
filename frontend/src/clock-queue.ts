@@ -50,9 +50,10 @@ interface QueueState {
  * A drained queue keeps its saved times and revision as a retained snapshot.
  * FullCalendar still shows the old event until its refresh installs fresh
  * data, so a command in that window builds on the snapshot instead of the
- * stale event. The calendar integration calls acknowledgeAll once fresh
- * event data is installed, which clears the snapshots and keeps the map
- * bounded.
+ * stale event. The calendar integration calls acknowledgeFetched with the
+ * revisions of the fetched clock data. A snapshot is cleared only when the
+ * fetched data confirms its saved revision, so an older overlapping fetch
+ * cannot discard a newer snapshot.
  */
 export class ClockTimeQueue {
   private queues = new Map<string, QueueState>();
@@ -113,14 +114,27 @@ export class ClockTimeQueue {
   }
 
   /**
-   * Removes the retained snapshots. Call when fresh event data is installed;
-   * from then on the event data is the authoritative base. Pending queues
-   * stay untouched, so a refresh never discards commands that are still
-   * queued.
+   * Removes retained snapshots that the fetched clock data confirms.
+   *
+   * A snapshot is cleared only when the fetched revision equals the saved
+   * revision, which means the fetch read the state after the save, or when
+   * the fetched data no longer contains the event, which means the event is
+   * gone. A fetch that started before the save returns an older revision and
+   * leaves the snapshot in place, so a later command still chains from the
+   * saved state. Pending queues stay untouched, so a refresh never discards
+   * commands that are still queued. Pass null when the fetch produced no
+   * clock data at all; nothing is cleared then.
    */
-  acknowledgeAll(): void {
+  acknowledgeFetched(revisions: ReadonlyMap<string, string> | null): void {
+    if (revisions === null) {
+      return;
+    }
     for (const [id, state] of this.queues) {
-      if (state.pending === 0) {
+      if (state.pending > 0) {
+        continue;
+      }
+      const fetched = revisions.get(id);
+      if (fetched === undefined || fetched === state.revision) {
         this.queues.delete(id);
       }
     }

@@ -358,9 +358,15 @@ const calendar = new Calendar(calendarElement, {
 
     const summary = `${clockInputs.length} clocks, ${caldavInputs.length} calendar events`;
     statusLine.textContent = warnings.length > 0 ? `${summary} - ${warnings.join("; ")}` : summary;
-    // Fresh clock data is on its way to the calendar, so retained snapshots
-    // from earlier saves are no longer needed as a command base.
-    clockQueue.acknowledgeAll();
+    // Hand the fetched revisions to the queue. It clears a retained snapshot
+    // only when this fetch confirms its saved revision, so an overlapping
+    // fetch that started before the save cannot discard newer state. A failed
+    // Org fetch clears nothing.
+    clockQueue.acknowledgeFetched(
+      orgResult.status === "fulfilled"
+        ? new Map(orgResult.value.clocks.map((clock) => [clock.id, clock.revision]))
+        : null
+    );
     return [...clockInputs, ...caldavInputs];
   },
   eventDidMount: (info: EventMountArg) => {

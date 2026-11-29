@@ -141,25 +141,103 @@ describe("ClockTimeQueue", () => {
     expect(mock.requests[1].expectedRevision).toBe("r0");
   });
 
-  it("removes the queue state after the queue drains successfully", async () => {
+  it("retains the saved state after the drain and chains the next command from it", async () => {
+    mock.respondWith(entry("r1"));
     queue.command("e1", "move", base(), SLOT_MS);
     await drain();
 
     expect(queue.isBusy("e1")).toBe(false);
     expect(drained).toBe(1);
-    // isBusy is the observable part; a second command must start from base.
-    mock.respondWith(entry("r2"));
+
+    // The calendar has not installed fresh data yet. The next command must
+    // build on the saved target and revision, not on the stale event.
     queue.command("e1", "move", base(), SLOT_MS);
     await drain();
+    expect(mock.requests).toHaveLength(2);
+    expect(mock.requests[1].start.getTime()).toBe(base().start.getTime() + 2 * SLOT_MS);
+    expect(mock.requests[1].expectedRevision).toBe("r1");
+  });
+
+  it("accumulates two increments across a drain into one +30-minute target", async () => {
+    queue.command("e1", "move", base(), SLOT_MS);
+    await drain();
+    queue.command("e1", "move", base(), SLOT_MS);
+    await drain();
+
+    expect(mock.requests).toHaveLength(2);
+    expect(mock.requests[0].start.getTime()).toBe(base().start.getTime() + SLOT_MS);
+    expect(mock.requests[1].start.getTime()).toBe(base().start.getTime() + 2 * SLOT_MS);
+    expect(mock.requests[1].end.getTime()).toBe(base().end.getTime() + 2 * SLOT_MS);
+  });
+
+  it("clears retained state when the calendar acknowledges fresh data", async () => {
+    mock.respondWith(entry("r1"));
+    queue.command("e1", "move", base(), SLOT_MS);
+    await drain();
+    expect(drained).toBe(1);
+
+    queue.acknowledgeAll();
+
+    // After the acknowledgement the event data is authoritative, so a new
+    // command starts from the base the caller passes.
+    queue.command("e1", "move", base(), SLOT_MS);
+    await drain();
+    expect(mock.requests).toHaveLength(2);
+    expect(mock.requests[1].start.getTime()).toBe(base().start.getTime() + SLOT_MS);
     expect(mock.requests[1].expectedRevision).toBe("r0");
   });
 
-  it("refetches once for two commands, not once per request", async () => {
+  it("keeps pending queues when the calendar acknowledges", async () => {
+    mock.respondWith(entry("r1"));
     queue.command("e1", "move", base(), SLOT_MS);
+    // A second command is queued while the first request is still running.
     queue.command("e1", "move", base(), SLOT_MS);
+    queue.acknowledgeAll();
+    await drain();
     await drain();
 
-    expect(drained).toBe(1);
+    // Both queued commands ran and chained revisions; the acknowledgement
+    // removed nothing that was still pending at the time.
+    expect(mock.requests).toHaveLength(2);
+    expect(mock.requests[1].expectedRevision).toBe("r1");
+  });
+
+  it("adopts a drag result as the base for later keyboard commands", async () => {
+    queue.adopt("e1", {
+      ...entry("r9"),
+      start: "2025-01-01T12:00:00",
+      end: "2025-01-01T13:00:00"
+    });
+    queue.command(
+      "e1",
+      "move",
+      // The event base is stale; the adopted state must win.
+      base(),
+      SLOT_MS
+    );
+    await drain();
+
+    expect(mock.requests).toHaveLength(1);
+    expect(mock.requests[0].start.getTime()).toBe(new Date("2025-01-01T12:15:00").getTime());
+    expect(mock.requests[0].expectedRevision).toBe("r9");
+  });
+
+  it("keeps a pending queue ahead of an adopted drag result", async () => {
+    mock.respondWith(entry("r1"));
+    queue.command("e1", "move", base(), SLOT_MS);
+    queue.adopt("e1", {
+      ...entry("r8"),
+      start: "2025-01-01T09:00:00",
+      end: "2025-01-01T09:30:00"
+    });
+    queue.command("e1", "move", base(), SLOT_MS);
+    await drain();
+    await drain();
+
+    // The second command built on the queue state (+30 minutes), not on the
+    // adopted drag time.
+    expect(mock.requests).toHaveLength(2);
+    expect(mock.requests[1].start.getTime()).toBe(base().start.getTime() + 2 * SLOT_MS);
   });
 
   it("keeps queues for different events independent", async () => {

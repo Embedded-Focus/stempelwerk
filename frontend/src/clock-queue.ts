@@ -46,6 +46,13 @@ interface QueueState {
  * their increment to the queued target and wait for the running request.
  * Each successful request carries the revision returned by the previous one,
  * so a fast sequence saves every increment instead of the same one twice.
+ *
+ * A drained queue keeps its saved times and revision as a retained snapshot.
+ * FullCalendar still shows the old event until its refresh installs fresh
+ * data, so a command in that window builds on the snapshot instead of the
+ * stale event. The calendar integration calls acknowledgeAll once fresh
+ * event data is installed, which clears the snapshots and keeps the map
+ * bounded.
  */
 export class ClockTimeQueue {
   private queues = new Map<string, QueueState>();
@@ -83,6 +90,40 @@ export class ClockTimeQueue {
   isBusy(id: string): boolean {
     const state = this.queues.get(id);
     return state !== undefined && state.pending > 0;
+  }
+
+  /**
+   * Records a successful save that did not run through the queue, for example
+   * a mouse drag. Later keyboard commands for the event chain from this state
+   * instead of the stale event data. A pending queue for the event wins,
+   * because its target is already ahead of the dragged result.
+   */
+  adopt(id: string, entry: ClockEntry): void {
+    const state = this.queues.get(id);
+    if (state !== undefined && state.pending > 0) {
+      return;
+    }
+    this.queues.set(id, {
+      start: new Date(entry.start),
+      end: new Date(entry.end),
+      revision: entry.revision,
+      tail: Promise.resolve(),
+      pending: 0
+    });
+  }
+
+  /**
+   * Removes the retained snapshots. Call when fresh event data is installed;
+   * from then on the event data is the authoritative base. Pending queues
+   * stay untouched, so a refresh never discards commands that are still
+   * queued.
+   */
+  acknowledgeAll(): void {
+    for (const [id, state] of this.queues) {
+      if (state.pending === 0) {
+        this.queues.delete(id);
+      }
+    }
   }
 
   private applyAndEnqueue(
@@ -136,11 +177,9 @@ export class ClockTimeQueue {
         state.revision = entry.revision;
         state.pending -= 1;
         if (state.pending === 0) {
-          // The queue drained. Remove the state so the map cannot grow, and
-          // let the caller refresh the calendar with the final times.
-          if (this.queues.get(id) === state) {
-            this.queues.delete(id);
-          }
+          // The queue drained. Keep the saved times and revision as the base
+          // for commands that arrive before the calendar refresh installs
+          // fresh event data; acknowledgeAll clears this state later.
           this.callbacks.onDrained();
         }
       } catch (error: unknown) {

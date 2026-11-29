@@ -181,12 +181,15 @@ const handleClockChange = async (change: ClockTimeChange): Promise<void> => {
   }
 
   try {
-    await updateClock({
+    const updated = await updateClock({
       id: event.id,
       start: start.toISOString(),
       end: end.toISOString(),
       expectedRevision: revision
     });
+    // Publish the dragged result, so a keyboard command during the refresh
+    // window chains from the saved state instead of the stale event.
+    clockQueue.adopt(event.id, updated);
     statusLine.textContent = "Clock updated";
     calendar.refetchEvents();
   } catch (error: unknown) {
@@ -355,6 +358,9 @@ const calendar = new Calendar(calendarElement, {
 
     const summary = `${clockInputs.length} clocks, ${caldavInputs.length} calendar events`;
     statusLine.textContent = warnings.length > 0 ? `${summary} - ${warnings.join("; ")}` : summary;
+    // Fresh clock data is on its way to the calendar, so retained snapshots
+    // from earlier saves are no longer needed as a command base.
+    clockQueue.acknowledgeAll();
     return [...clockInputs, ...caldavInputs];
   },
   eventDidMount: (info: EventMountArg) => {

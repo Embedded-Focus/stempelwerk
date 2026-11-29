@@ -244,8 +244,25 @@ export function createHeadingTree(options: HeadingTreeOptions): HTMLElement {
     node.item.focus();
   };
 
+  /**
+   * Resolves an event target to the tree item it belongs to. A click usually
+   * lands on the label span inside the item, so the nearest ancestor item is
+   * the owner. The containment check keeps the result inside this tree, and
+   * the map lookup keeps out items this widget does not own.
+   */
+  const resolveNode = (target: EventTarget | null): HeadingNode | undefined => {
+    if (!(target instanceof Element)) {
+      return undefined;
+    }
+    const item = target.closest('[role="treeitem"]');
+    if (!(item instanceof HTMLElement) || !tree.contains(item)) {
+      return undefined;
+    }
+    return nodeByItem.get(item);
+  };
+
   tree.addEventListener("click", (event: MouseEvent) => {
-    const target = event.target instanceof HTMLElement ? nodeByItem.get(event.target) : undefined;
+    const target = resolveNode(event.target);
     if (target === undefined) {
       return;
     }
@@ -270,10 +287,10 @@ export function createHeadingTree(options: HeadingTreeOptions): HTMLElement {
       "Enter",
       " "
     ];
-    if (!(event.target instanceof HTMLElement) || !handledKeys.includes(event.key)) {
+    if (!handledKeys.includes(event.key)) {
       return;
     }
-    const node = nodeByItem.get(event.target);
+    const node = resolveNode(event.target);
     if (node === undefined) {
       return;
     }

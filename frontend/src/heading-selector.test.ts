@@ -205,6 +205,48 @@ describe("selection", () => {
   });
 });
 
+describe("clicks on tree item children", () => {
+  it("selects an enabled heading when its label is clicked", () => {
+    const { root, onSelect } = build();
+    const label = item(root, "h-alpha").querySelector(".heading-tree-node-label");
+    expect(label).not.toBeNull();
+    label!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onSelect.mock.calls[0][0].id).toBe("h-alpha");
+    expect(item(root, "h-alpha").classList.contains("heading-tree-selected")).toBe(true);
+  });
+
+  it("toggles a disabled file node when its label is clicked", () => {
+    const { root, onSelect } = build();
+    const other = fileItem(root, "other");
+    const label = other.querySelector(".heading-tree-node-label");
+    expect(label).not.toBeNull();
+    label!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(other.getAttribute("aria-expanded")).toBe("true");
+    expect(item(root, "h-other").hidden).toBe(false);
+    // A second click collapses it again.
+    label!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(other.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("does not select the disabled current heading when its label is clicked", () => {
+    const { root, onSelect } = build();
+    const label = item(root, "h-beta").querySelector(".heading-tree-node-label");
+    label!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(item(root, "h-beta").classList.contains("heading-tree-selected")).toBe(false);
+  });
+
+  it("does nothing when the click target is outside any tree item", () => {
+    const { root, onSelect } = build();
+    const treeElement = root.querySelector('[role="tree"]');
+    expect(treeElement).not.toBeNull();
+    treeElement!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+});
+
 describe("search", () => {
   function typeSearch(root: HTMLElement, value: string): void {
     const search = root.querySelector<HTMLInputElement>(".heading-tree-search");

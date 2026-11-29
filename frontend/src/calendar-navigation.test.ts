@@ -532,4 +532,177 @@ describe("ClockFocusController", () => {
 
     expect(document.activeElement).toBe(b.element);
   });
+
+  it("moves focus to the new tab stop after a refresh deleted the focused clock", () => {
+    const controller = testController();
+    const a = mounted("a", 0, 10, 11);
+    const b = mounted("b", 0, 12, 13);
+    controller.register(a);
+    controller.register(b);
+    a.element.focus();
+    controller.handleFocus(a.element);
+
+    // The deletion refetch unmounts the focused element and mounts nothing
+    // for its event; the browser drops the focus to the body.
+    controller.unregister(a.element);
+    a.element.remove();
+    expect(document.activeElement).toBe(document.body);
+
+    controller.reconcile();
+
+    expect(document.activeElement).toBe(b.element);
+    expect(b.element.tabIndex).toBe(0);
+  });
+
+  it("clears the pending restoration at reconciliation", () => {
+    const controller = testController();
+    const a = mounted("a", 0, 10, 11);
+    const b = mounted("b", 0, 12, 13);
+    controller.register(a);
+    controller.register(b);
+    a.element.focus();
+    controller.handleFocus(a.element);
+
+    controller.unregister(a.element);
+    a.element.remove();
+    controller.reconcile();
+    expect(document.activeElement).toBe(b.element);
+
+    // A second reconciliation must not move the focus again.
+    b.element.blur();
+    expect(document.activeElement).toBe(document.body);
+    controller.reconcile();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("leaves no stale state when the only editable clock is deleted", () => {
+    const controller = testController();
+    const a = mounted("a", 0, 10, 11);
+    controller.register(a);
+    a.element.focus();
+    controller.handleFocus(a.element);
+
+    controller.unregister(a.element);
+    a.element.remove();
+    controller.reconcile();
+
+    expect(controller.activeElement).toBeNull();
+    expect(document.activeElement).toBe(document.body);
+
+    const b = mounted("b", 0, 12, 13);
+    controller.register(b);
+    expect(controller.activeElement).toBe(b.element);
+    expect(b.element.tabIndex).toBe(0);
+  });
+
+  it("does not steal focus from another control after a refresh", () => {
+    const controller = testController();
+    const a = mounted("a", 0, 10, 11);
+    controller.register(a);
+    a.element.focus();
+    controller.handleFocus(a.element);
+
+    controller.unregister(a.element);
+    a.element.remove();
+
+    const button = document.createElement("button");
+    document.body.append(button);
+    button.focus();
+
+    const replacement = mounted("a", 0, 10, 11);
+    controller.register(replacement);
+    controller.reconcile();
+
+    expect(document.activeElement).toBe(button);
+    expect(replacement.element.tabIndex).toBe(0);
+  });
+
+  it("restores the replacement of a focused single-segment clock", () => {
+    const controller = testController();
+    const a = mounted("a", 0, 10, 11);
+    controller.register(a);
+    a.element.focus();
+    controller.handleFocus(a.element);
+
+    controller.unregister(a.element);
+    a.element.remove();
+
+    const replacement = mounted("a", 0, 10, 11);
+    controller.register(replacement);
+    controller.reconcile();
+
+    expect(document.activeElement).toBe(replacement.element);
+    expect(replacement.element.tabIndex).toBe(0);
+  });
+
+  it("restores the matching segment of a refreshed cross-day clock", () => {
+    const controller = testController();
+    const firstSegment = mounted("multi", 0, 10, 11);
+    const secondSegment = mounted("multi", 2, 10, 11);
+    controller.register(firstSegment);
+    controller.register(secondSegment);
+    firstSegment.element.focus();
+    controller.handleFocus(firstSegment.element);
+
+    // Both segments unmount in the refresh and both mount again.
+    controller.unregister(firstSegment.element);
+    controller.unregister(secondSegment.element);
+    firstSegment.element.remove();
+    secondSegment.element.remove();
+    const replacementFirst = mounted("multi", 0, 10, 11);
+    const replacementSecond = mounted("multi", 2, 10, 11);
+    controller.register(replacementFirst);
+    controller.register(replacementSecond);
+
+    controller.reconcile();
+
+    expect(document.activeElement).toBe(replacementFirst.element);
+    expect(replacementFirst.element.tabIndex).toBe(0);
+    expect(replacementSecond.element.tabIndex).toBe(-1);
+  });
+
+  it("chooses the closest remaining segment of the same event", () => {
+    const controller = testController();
+    const firstSegment = mounted("multi", 0, 10, 11);
+    const secondSegment = mounted("multi", 2, 10, 11);
+    controller.register(firstSegment);
+    controller.register(secondSegment);
+    firstSegment.element.focus();
+    controller.handleFocus(firstSegment.element);
+
+    // The first segment disappears from the view; only the second returns.
+    controller.unregister(firstSegment.element);
+    controller.unregister(secondSegment.element);
+    firstSegment.element.remove();
+    secondSegment.element.remove();
+    const replacementSecond = mounted("multi", 2, 10, 11);
+    controller.register(replacementSecond);
+
+    controller.reconcile();
+
+    expect(document.activeElement).toBe(replacementSecond.element);
+    expect(replacementSecond.element.tabIndex).toBe(0);
+  });
+
+  it("selects a valid new tab stop when the active clock disappears", () => {
+    const controller = testController();
+    const a = mounted("a", 0, 10, 11);
+    const b = mounted("b", 0, 12, 13);
+    controller.register(a);
+    controller.register(b);
+    b.element.focus();
+    controller.handleFocus(b.element);
+
+    // The clock is deleted, so it never mounts again.
+    controller.unregister(b.element);
+    b.element.remove();
+    const c = mounted("c", 0, 14, 15);
+    controller.register(c);
+    controller.reconcile();
+
+    expect(controller.activeElement).toBe(a.element);
+    expect(document.activeElement).toBe(a.element);
+    expect(a.element.tabIndex).toBe(0);
+    expect(c.element.tabIndex).toBe(-1);
+  });
 });

@@ -19,7 +19,8 @@
  *   and never identifies a segment.
  *
  * The module is independent of FullCalendar. calendar.ts feeds mounted
- * segments in and applies the results to the DOM.
+ * segments in, applies the results to the DOM, and calls reconcile once
+ * after a refresh replaced the event elements.
  */
 
 export type Direction = "up" | "down" | "left" | "right";
@@ -201,6 +202,15 @@ export function lastClockInTimeOrder(clocks: readonly SpatialClock[]): SpatialCl
   return [...clocks].sort(chronologicalCompare)[clocks.length - 1];
 }
 
+/** Geometry of a focused segment, kept until the refresh reconciliation picks a replacement. */
+interface PendingRestore {
+  /** Backend event ID whose segment held the focus at unmount. */
+  eventId: string;
+  /** Viewport position of that segment; the replacement is the segment closest to it. */
+  top: number;
+  left: number;
+}
+
 /**
  * Owns the roving tab stop over the mounted editable clock segments.
  *
@@ -211,13 +221,17 @@ export function lastClockInTimeOrder(clocks: readonly SpatialClock[]): SpatialCl
  * stop valid when segments mount or unmount, moves DOM focus on spatial
  * navigation, and repairs focus after a refresh through reconcile.
  * calendar.ts calls register and unregister from the FullCalendar mount
- * hooks and delegates unmodified navigation keys to handleNavigationKey.
+ * hooks, reports focus through handleFocus, delegates unmodified navigation
+ * keys to handleNavigationKey, and calls reconcile from one lifecycle hook
+ * after the event DOM update.
  */
 export class ClockFocusController {
   /** Mounted segments by rendered element; a missing entry means the segment is not on screen. */
   private segments = new Map<HTMLElement, MountedSegment>();
   /** Element that owns the tab stop, or null while no segment is registered. */
   private activeSegment: HTMLElement | null = null;
+  /** Focused segment lost to a refresh; consumed by the next reconcile call. */
+  private pendingRestore: PendingRestore | null = null;
   /**
    * True once navigation or a focus change picked the tab stop on purpose.
    * While false, the tab stop keeps following the first segment in time
@@ -253,6 +267,14 @@ export class ClockFocusController {
     if (segment === undefined) {
       return;
     }
+    // The unmount hook runs before FullCalendar detaches the element, so
+    // the element still holds the focus here. Remember which segment of
+    // which event it was; reconcile decides the replacement after the
+    // refresh, because a later segment can be the correct one.
+    if (element.contains(document.activeElement)) {
+      const rect = this.readRect(element);
+      this.pendingRestore = { eventId: segment.eventId, top: rect.top, left: rect.left };
+    }
     this.segments.delete(element);
     if (this.activeSegment === element) {
       this.activeSegment = null;
@@ -275,6 +297,55 @@ export class ClockFocusController {
       this.interacted = true;
       this.activate(element);
     }
+  }
+
+  /**
+   * Repairs the tab stop and the DOM focus after a refresh replaced event
+   * elements. calendar.ts calls this once from a lifecycle hook that runs
+   * after the event DOM update, so no per-event timer is needed. The rules:
+   * another control keeps the focus; a returned event restores the segment
+   * closest to the old position, otherwise its closest remaining segment;
+   * a vanished event falls back to the first chronological segment; focus
+   * moves only from document.body; the pending restoration is always
+   * cleared.
+   */
+  reconcile(): void {
+    const pending = this.pendingRestore;
+    if (pending === null) {
+      return;
+    }
+    this.pendingRestore = null;
+    const owner = document.activeElement;
+    // The browser drops a removed element's focus to body; that is the one
+    // state in which the calendar may take the focus back.
+    const focusIsFree = owner === null || owner === document.body;
+    const target = this.restoreTarget(pending);
+    if (target === null) {
+      // No editable segment remains; leave the focus where the browser put it.
+      return;
+    }
+    this.interacted = true;
+    this.activate(target.element);
+    if (focusIsFree) {
+      target.element.focus();
+    }
+  }
+
+  private restoreTarget(pending: PendingRestore): MountedSegment | null {
+    let closest: MountedSegment | null = null;
+    let closestDistance = Infinity;
+    for (const segment of this.segments.values()) {
+      if (segment.eventId !== pending.eventId) {
+        continue;
+      }
+      const rect = this.readRect(segment.element);
+      const distance = Math.abs(rect.top - pending.top) + Math.abs(rect.left - pending.left);
+      if (distance < closestDistance) {
+        closestDistance = distance;
+        closest = segment;
+      }
+    }
+    return closest ?? this.firstChronologicalSegment();
   }
 
   /**

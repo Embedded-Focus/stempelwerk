@@ -520,6 +520,10 @@ const calendar = new Calendar(calendarElement, {
     dragActive = false;
   },
   eventsSet: () => {
+    // The reconcile runs here because eventsSet fires after FullCalendar has
+    // mounted and unmounted the event elements of a refresh, so it sees the
+    // final registry state. One hook repairs the focus for all events.
+    clockFocus.reconcile();
     updateStats();
   },
   datesSet: () => {

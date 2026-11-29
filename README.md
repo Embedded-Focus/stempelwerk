@@ -168,6 +168,44 @@ Behavior and limits:
   against the system trust store. OAuth and insecure or self-signed certificate
   bypass are not supported in this version.
 
+## Keyboard shortcuts
+
+You can use the whole calendar and the "Edit entry" dialog with the keyboard
+only. Press `?` to see the shortcut list in the app.
+
+Calendar:
+
+| Key | Action |
+| --- | --- |
+| `t` | Jump to today |
+| `n` / `p` | Next or previous period |
+| `d` / `w` | Day or week view |
+| `Tab` | Move between entries |
+| `Enter` or `Space` | Open the focused entry |
+| `Shift` + arrow keys | Move the focused entry by 15 minutes |
+| `Alt+Shift+Up` / `Alt+Shift+Down` | Change the length of the focused entry |
+
+Edit entry dialog:
+
+| Key | Action |
+| --- | --- |
+| `Alt+R` / `Alt+H` / `Alt+S` / `Alt+A` | Rename, change heading, split, append 30 min |
+| `/` | Search headings, in change heading mode |
+| `Ctrl+Enter` | Save |
+| `Escape` | Leave the active mode, then close the dialog |
+
+Heading tree in change heading mode:
+
+| Key | Action |
+| --- | --- |
+| `ArrowUp` / `ArrowDown` | Move between headings |
+| `ArrowRight` / `ArrowLeft` | Open or close a heading with children |
+| `Enter` | Select the focused heading |
+
+The calendar navigation keys do nothing while you type in an input or while a
+dialog is open. CalDAV events are read-only, so the move and resize keys work
+on Org clock entries only, and only when the write mode allows editing.
+
 ## Demo
 
 ```bash

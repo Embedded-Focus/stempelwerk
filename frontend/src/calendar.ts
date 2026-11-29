@@ -32,6 +32,7 @@ import {
   type EntryDialogValues
 } from "./clock-dialog";
 import { mountDebugPanel } from "./debug-panel";
+import { openHelpDialog } from "./help-dialog";
 import { createStatsPanel, type StatsEntry } from "./stats-panel";
 import "./styles.css";
 
@@ -114,6 +115,11 @@ document.addEventListener("keydown", (event: KeyboardEvent) => {
     return;
   }
   if (dragActive || isDialogOpen() || isTypingTarget(document.activeElement)) {
+    return;
+  }
+  if (event.key === "?") {
+    event.preventDefault();
+    openHelpDialog();
     return;
   }
   switch (event.key) {

@@ -620,3 +620,54 @@ body {
   outline: 2px solid AccentColor;
   outline-offset: 1px;
 }
+
+.help-dialog {
+  border: 1px solid color-mix(in srgb, CanvasText 25%, transparent);
+  border-radius: 8px;
+  padding: 16px;
+  min-width: 320px;
+  max-width: min(560px, 90vw);
+}
+
+.help-dialog-heading {
+  margin: 0 0 8px;
+  font-size: 1rem;
+}
+
+.help-dialog-section-heading {
+  margin: 12px 0 4px;
+  font-size: 0.9rem;
+}
+
+.help-dialog-list {
+  margin: 0;
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 16px;
+}
+
+.help-dialog-keys {
+  font-family: ui-monospace, monospace;
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+
+.help-dialog-description {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.help-dialog-buttons {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+
+.help-dialog-button {
+  min-height: 32px;
+  padding: 0 14px;
+  border: 1px solid color-mix(in srgb, CanvasText 20%, transparent);
+  border-radius: 6px;
+  background: ButtonFace;
+  color: ButtonText;
+}

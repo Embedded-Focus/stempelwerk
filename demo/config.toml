@@ -1,0 +1,28 @@
+host = "127.0.0.1"
+port = 8765
+timezone = "Europe/Vienna"
+write_mode = "disk"
+clock_in_logbook = true
+backup = true
+backup_retention = 20
+first_day = 1
+snap_minutes = 15
+working_hours_start = "07:00"
+working_hours_end = "20:00"
+
+[[files]]
+id = "work"
+path = "demo/org/work.org"
+color = "#2563eb"
+
+[[files]]
+id = "customers"
+path = "demo/org/customers.org"
+color = "#16a34a"
+include_tags = ["customer"]
+exclude_tags = ["ARCHIVE"]
+
+[[files]]
+id = "sample"
+path = "demo/org/sample.org"
+color = "#dc2626"

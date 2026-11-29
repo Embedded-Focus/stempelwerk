@@ -38,6 +38,7 @@ __pypackages__/
 !.env.example
 config.toml
 config.local.toml
+!demo/config.toml
 
 # Frontend dependencies and build output
 frontend/node_modules/

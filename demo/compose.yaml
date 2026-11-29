@@ -7,6 +7,7 @@ services:
     environment:
       STEMPELWERK_CONFIG: demo/config.toml
     volumes:
+      - ./config.toml:/app/demo/config.toml:Z
       - ./org:/app/demo/org:Z
     ports:
       - "127.0.0.1:8765:8765"

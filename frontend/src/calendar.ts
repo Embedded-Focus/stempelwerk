@@ -32,6 +32,7 @@ import {
   type EntryDialogValues
 } from "./clock-dialog";
 import { ClockTimeQueue } from "./clock-queue";
+import { ClockFocusController, isEditableClock } from "./calendar-navigation";
 import { mountDebugPanel } from "./debug-panel";
 import { openHelpDialog } from "./help-dialog";
 import { createStatsPanel, type StatsEntry } from "./stats-panel";
@@ -238,7 +239,67 @@ const clockQueue = new ClockTimeQueue({
   }
 });
 
+/** Owns the roving tab stop and the spatial navigation over the mounted editable clocks. */
+const clockFocus = new ClockFocusController();
+
+/**
+ * Hands a mounted editable clock to the focus controller and reports every
+ * focus gain back, so the tab stop follows the clock the user is on.
+ */
+function registerEditableClock(id: string, start: Date, end: Date, element: HTMLElement): void {
+  clockFocus.register({ id, start, end, element });
+  element.addEventListener("focus", () => {
+    clockFocus.handleFocus(id);
+  });
+}
+
 const statsPanel = createStatsPanel({ colorForFile });
+
+/**
+ * Applies a Shift+Arrow move or an Alt+Shift+Arrow resize to an editable
+ * clock. Returns true when the key combination belongs to clock editing,
+ * even when the clock cannot be edited; such a key must not navigate.
+ */
+function handleClockEditKey(event: KeyboardEvent, clock: EventApi): boolean {
+  if (!event.shiftKey || event.ctrlKey || event.metaKey || !event.key.startsWith("Arrow")) {
+    return false;
+  }
+  const props = clock.extendedProps as {
+    sourceKind?: unknown;
+    editable?: unknown;
+    revision?: unknown;
+  };
+  if (props.sourceKind !== "org" || props.editable === false) {
+    return true;
+  }
+  if (clock.start === null || clock.end === null) {
+    return true;
+  }
+  const delta =
+    event.key === "ArrowLeft" || event.key === "ArrowUp"
+      ? -SLOT_MS
+      : event.key === "ArrowRight" || event.key === "ArrowDown"
+        ? SLOT_MS
+        : 0;
+  if (delta === 0) {
+    return true;
+  }
+  event.preventDefault();
+  const revision = props.revision;
+  if (typeof revision !== "string") {
+    return true;
+  }
+  // Resize changes only the end, move shifts start and end by the same
+  // amount. The queue serializes the request; the refetch after the queue
+  // drains shows the final time.
+  clockQueue.command(
+    clock.id,
+    event.altKey ? "resize" : "move",
+    { start: clock.start, end: clock.end, revision },
+    delta
+  );
+  return true;
+}
 
 const calendar = new Calendar(calendarElement, {
   plugins: [interactionPlugin, timeGridPlugin],
@@ -376,59 +437,43 @@ const calendar = new Calendar(calendarElement, {
     if (Array.isArray(outline)) {
       info.el.title = `${info.event.extendedProps.fileId}: ${outline.join(" / ")}`;
     }
-    info.el.tabIndex = 0;
     info.el.setAttribute("role", "button");
     info.el.setAttribute("aria-label", eventAccessibleLabel(info.event));
+    if (
+      isEditableClock(info.event) &&
+      info.event.start !== null &&
+      info.event.end !== null
+    ) {
+      registerEditableClock(info.event.id, info.event.start, info.event.end, info.el);
+    } else {
+      // CalDAV events and read-only Org events stay in the plain Tab order.
+      info.el.tabIndex = 0;
+    }
     info.el.addEventListener("keydown", (event: KeyboardEvent) => {
       if (event.key === "Enter" || event.key === " ") {
         event.preventDefault();
         handleEventOpen(info.event, info.el);
         return;
       }
-      if (!event.shiftKey || event.ctrlKey || event.metaKey || !event.key.startsWith("Arrow")) {
+      if (handleClockEditKey(event, info.event)) {
         return;
       }
-      const props = info.event.extendedProps as {
-        sourceKind?: unknown;
-        editable?: unknown;
-        revision?: unknown;
-      };
-      if (props.sourceKind !== "org" || props.editable === false) {
+      // Navigation applies only while the event element itself holds focus,
+      // so a descendant control keeps its native keyboard behavior.
+      if (event.target !== info.el || !isEditableClock(info.event)) {
         return;
       }
-      if (info.event.start === null || info.event.end === null) {
-        return;
-      }
-      const delta =
-        event.key === "ArrowLeft" || event.key === "ArrowUp"
-          ? -SLOT_MS
-          : event.key === "ArrowRight" || event.key === "ArrowDown"
-            ? SLOT_MS
-            : 0;
-      if (delta === 0) {
-        return;
-      }
-      event.preventDefault();
-      const start = info.event.start;
-      const end = info.event.end;
-      const revision = props.revision;
-      if (typeof revision !== "string") {
-        return;
-      }
-      // Resize changes only the end, move shifts start and end by the same
-      // amount. The queue serializes the request; the refetch after the queue
-      // drains shows the final time.
-      clockQueue.command(
-        info.event.id,
-        event.altKey ? "resize" : "move",
-        { start, end, revision },
-        delta
-      );
+      clockFocus.handleNavigationKey(event, info.event.id);
     });
     info.el.addEventListener("dblclick", (event: MouseEvent) => {
       event.preventDefault();
       handleEventOpen(info.event, info.el);
     });
+  },
+  eventWillUnmount: (info: EventMountArg) => {
+    if (isEditableClock(info.event)) {
+      clockFocus.unregister(info.event.id);
+    }
   },
   eventDrop: (info: EventDropArg) => {
     if (info.event.start === null || info.event.end === null) {

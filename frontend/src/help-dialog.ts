@@ -8,7 +8,11 @@ export interface HelpDialogSection {
   entries: HelpDialogEntry[];
 }
 
-const sections: HelpDialogSection[] = [
+/**
+ * The shortcut lists shown in the help dialog. Tests read this list, so a
+ * removed or renamed shortcut fails a test instead of silently disappearing.
+ */
+export const sections: HelpDialogSection[] = [
   {
     heading: "Calendar",
     entries: [
@@ -17,7 +21,9 @@ const sections: HelpDialogSection[] = [
       { keys: "p", description: "Previous period" },
       { keys: "d", description: "Day view" },
       { keys: "w", description: "Week view" },
-      { keys: "Tab", description: "Move between entries" },
+      { keys: "Arrow keys or h/j/k/l", description: "Move between editable clocks" },
+      { keys: "Home / End", description: "Move to the first or last editable clock" },
+      { keys: "Tab", description: "Enter or leave the editable clock group" },
       { keys: "Enter or Space", description: "Open the focused entry" },
       { keys: "Shift+Arrow", description: "Move the focused entry by 15 minutes" },
       { keys: "Alt+Shift+Up / Alt+Shift+Down", description: "Change the length of the focused entry" }

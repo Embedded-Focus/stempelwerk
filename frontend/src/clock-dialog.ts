@@ -15,6 +15,8 @@ export interface EntryDialogOptions {
   onSave: (values: EntryDialogValues) => Promise<void>;
   /** Appends a fixed-length entry after this one. Resolve to close; throw to keep it open. */
   onAppend: () => Promise<void>;
+  /** Element that gets the focus back when the dialog closes. */
+  returnFocusTo?: HTMLElement | null;
 }
 
 export interface EntryDialogValues {
@@ -48,15 +50,23 @@ function fromLocalInputValue(value: string): Date | null {
 
 /** True when the element swallows normal typing, for example a text input. */
 function isTypingTarget(element: Element | null): boolean {
-  if (element === null) {
-    return false;
-  }
   return (
-    element instanceof HTMLInputElement ||
-    element instanceof HTMLTextAreaElement ||
-    element instanceof HTMLSelectElement ||
-    (element instanceof HTMLElement && element.isContentEditable)
+    element !== null &&
+    (element instanceof HTMLInputElement ||
+      element instanceof HTMLTextAreaElement ||
+      element instanceof HTMLSelectElement ||
+      (element instanceof HTMLElement && element.isContentEditable))
   );
+}
+
+/**
+ * Focuses the element that the dialog was opened from. A save can refetch
+ * events and detach that element, so a detached element is left alone.
+ */
+function restoreFocus(target: HTMLElement | null | undefined): void {
+  if (target && target.isConnected) {
+    target.focus();
+  }
 }
 
 /** Truncate a Date to the whole minute. */
@@ -418,6 +428,7 @@ export function openEntryDialog(options: EntryDialogOptions): void {
 
   dialog.addEventListener("close", () => {
     dialog.remove();
+    restoreFocus(options.returnFocusTo);
   });
 
   // The browser fires cancel when the user presses Escape. The first press

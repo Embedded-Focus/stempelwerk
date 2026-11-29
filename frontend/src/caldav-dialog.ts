@@ -5,6 +5,8 @@ export interface CalDAVDialogOptions {
   allDay: boolean;
   calendarName: string;
   location: string | null;
+  /** Element that gets the focus back when the dialog closes. */
+  returnFocusTo?: HTMLElement | null;
 }
 
 const dateFormatter = new Intl.DateTimeFormat(undefined, {
@@ -88,6 +90,10 @@ export function openCalDAVDialog(options: CalDAVDialogOptions): void {
   // Native dialogs close on Escape via a cancel event; the close handler removes it.
   dialog.addEventListener("close", () => {
     dialog.remove();
+    const target = options.returnFocusTo;
+    if (target && target.isConnected) {
+      target.focus();
+    }
   });
 
   document.body.append(dialog);

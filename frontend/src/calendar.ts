@@ -38,6 +38,21 @@ const debugEnabled =
   import.meta.env.VITE_DEBUG_PANEL === "1" ||
   new URLSearchParams(window.location.search).has("debug");
 
+const eventTimeFormatter = new Intl.DateTimeFormat(undefined, {
+  weekday: "short",
+  hour: "2-digit",
+  minute: "2-digit"
+});
+
+/** Accessible name for an event element, for example "Lunch, Tue 12:00 to Tue 13:00". */
+function eventAccessibleLabel(event: EventApi): string {
+  const title = event.title !== "" ? event.title : "Untitled entry";
+  if (event.start === null || event.end === null) {
+    return title;
+  }
+  return `${title}, ${eventTimeFormatter.format(event.start)} to ${eventTimeFormatter.format(event.end)}`;
+}
+
 const calendarElement = document.querySelector<HTMLElement>("#calendar");
 const appElement = document.querySelector<HTMLElement>("#app");
 
@@ -258,9 +273,18 @@ const calendar = new Calendar(calendarElement, {
     if (Array.isArray(outline)) {
       info.el.title = `${info.event.extendedProps.fileId}: ${outline.join(" / ")}`;
     }
+    info.el.tabIndex = 0;
+    info.el.setAttribute("role", "button");
+    info.el.setAttribute("aria-label", eventAccessibleLabel(info.event));
+    info.el.addEventListener("keydown", (event: KeyboardEvent) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        handleEventOpen(info.event, info.el);
+      }
+    });
     info.el.addEventListener("dblclick", (event: MouseEvent) => {
       event.preventDefault();
-      handleEventOpen(info.event);
+      handleEventOpen(info.event, info.el);
     });
   },
   eventDrop: (info: EventDropArg) => {
@@ -293,7 +317,7 @@ const calendar = new Calendar(calendarElement, {
 
 calendarElement.after(statsPanel.element);
 
-const openCalDAVEventDialog = (event: EventApi): void => {
+const openCalDAVEventDialog = (event: EventApi, element: HTMLElement): void => {
   const { calendarName, location } = event.extendedProps as {
     calendarName?: unknown;
     location?: unknown;
@@ -310,13 +334,14 @@ const openCalDAVEventDialog = (event: EventApi): void => {
     end: event.end,
     allDay: event.allDay,
     calendarName,
-    location: typeof location === "string" ? location : null
+    location: typeof location === "string" ? location : null,
+    returnFocusTo: element
   });
 };
 
-const handleEventOpen = (event: EventApi): void => {
+const handleEventOpen = (event: EventApi, element: HTMLElement): void => {
   if (event.extendedProps.sourceKind === "caldav") {
-    openCalDAVEventDialog(event);
+    openCalDAVEventDialog(event, element);
     return;
   }
 
@@ -361,6 +386,7 @@ const handleEventOpen = (event: EventApi): void => {
     end: event.end,
     timesEditable: editable !== false,
     loadHeadings: listHeadings,
+    returnFocusTo: element,
     onAppend: async () => {
       try {
         const appended: ClockEntry = await appendClock({

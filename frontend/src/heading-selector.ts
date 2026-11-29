@@ -10,29 +10,69 @@ export interface HeadingTreeOptions {
 }
 
 interface HeadingNode {
-  heading: Heading;
+  /** Null for the synthetic file node at the top of each file group. */
+  heading: Heading | null;
+  fileId: string;
+  /** The synthetic file nodes and the current heading cannot be selected. */
+  disabled: boolean;
+  parent: HeadingNode | null;
   children: HeadingNode[];
-  button: HTMLButtonElement;
-  item: HTMLLIElement;
-  details: HTMLDetailsElement | null;
+  /** The element with role="treeitem". */
+  item: HTMLElement;
+  /** The element with role="group", or null for a leaf. */
+  group: HTMLElement | null;
 }
 
 /**
- * True when the node can take the keyboard focus. A node is out of the tab
- * order when it is disabled, hidden by the search, or inside a closed group.
+ * True when the node can be selected. Disabled nodes keep the keyboard focus
+ * for tree traversal but never call onSelect.
  */
-function isFocusable(node: HeadingNode): boolean {
-  if (node.button.disabled || node.item.hidden) {
-    return false;
+function isSelectable(node: HeadingNode): boolean {
+  return !node.disabled;
+}
+
+/** Builds one node element with its ARIA tree roles. */
+function createNode(
+  label: string,
+  fileId: string,
+  disabled: boolean,
+  parent: HeadingNode | null,
+  hasChildren: boolean,
+  attributes: [string, string][]
+): HeadingNode {
+  const item = document.createElement("div");
+  item.className = "heading-tree-node";
+  item.setAttribute("role", "treeitem");
+  item.tabIndex = -1;
+  if (disabled) {
+    item.setAttribute("aria-disabled", "true");
   }
-  let element: HTMLElement | null = node.item.parentElement;
-  while (element !== null) {
-    if (element.hidden || (element instanceof HTMLDetailsElement && !element.open)) {
-      return false;
-    }
-    element = element.parentElement;
+  for (const [name, value] of attributes) {
+    item.setAttribute(name, value);
   }
-  return true;
+
+  const labelText = document.createElement("span");
+  labelText.className = "heading-tree-node-label";
+  labelText.textContent = label;
+  item.append(labelText);
+
+  let group: HTMLElement | null = null;
+  if (hasChildren) {
+    group = document.createElement("div");
+    group.className = "heading-tree-group";
+    group.setAttribute("role", "group");
+    group.hidden = true;
+    item.setAttribute("aria-expanded", "false");
+    item.append(group);
+  }
+
+  const node: HeadingNode = { heading: null, fileId, disabled, parent, children: [], item, group };
+  if (parent === null) {
+    return node;
+  }
+  parent.children.push(node);
+  parent.group?.append(item);
+  return node;
 }
 
 /** Build the tree and return its root element. */
@@ -55,9 +95,17 @@ export function createHeadingTree(options: HeadingTreeOptions): HTMLElement {
 
   root.append(search, list, empty);
 
-  const files = new Map<string, HTMLDetailsElement>();
-  const nodes: HeadingNode[] = [];
+  const tree = document.createElement("div");
+  tree.className = "heading-tree-root";
+  tree.setAttribute("role", "tree");
+  tree.setAttribute("aria-label", "Headings");
+  list.append(tree);
 
+  const allNodes: HeadingNode[] = [];
+  const rootNodes: HeadingNode[] = [];
+  const nodeByItem = new Map<HTMLElement, HeadingNode>();
+
+  const files = new Map<string, HeadingNode>();
   const byFile = new Map<string, Heading[]>();
   for (const heading of options.headings) {
     const group = byFile.get(heading.file_id);
@@ -68,171 +116,300 @@ export function createHeadingTree(options: HeadingTreeOptions): HTMLElement {
     }
   }
 
+  for (const [fileId] of byFile) {
+    const fileNode = createNode(
+      fileId === options.fileId ? fileId : `${fileId} - other file`,
+      fileId,
+      true,
+      null,
+      true,
+      [["data-file-id", fileId]]
+    );
+    fileNode.item.classList.add("heading-tree-file");
+    tree.append(fileNode.item);
+    files.set(fileId, fileNode);
+    rootNodes.push(fileNode);
+    allNodes.push(fileNode);
+    nodeByItem.set(fileNode.item, fileNode);
+  }
+
+  // Headings arrive in document order, so a heading's children directly
+  // follow it. A stack of open nodes finds each heading's parent.
+  const stack: { node: HeadingNode; level: number }[] = [];
   for (const [fileId, headings] of byFile) {
-    const fileGroup = document.createElement("details");
-    fileGroup.className = "heading-tree-file";
-    const summary = document.createElement("summary");
-    summary.textContent = fileId === options.fileId ? fileId : `${fileId} - other file`;
-    fileGroup.append(summary);
-
-    const ul = document.createElement("ul");
-    fileGroup.append(ul);
-    list.append(fileGroup);
-    files.set(fileId, fileGroup);
-
-    const stack: { level: number; node: HeadingNode; ul: HTMLUListElement }[] = [];
+    stack.length = 0;
     for (const heading of headings) {
       const level = heading.outline.length;
       while (stack.length > 0 && stack[stack.length - 1].level >= level) {
         stack.pop();
       }
-
-      const item = document.createElement("li");
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "heading-tree-node";
-      button.textContent = nodeLabel(heading);
-      button.title = heading.outline.join(" / ");
-      const disabled = fileId !== options.fileId || heading.id === options.currentHeadingId;
-      button.disabled = disabled;
-      if (heading.id === options.currentHeadingId) {
-        button.classList.add("heading-tree-current");
+      const parent = stack.length > 0 ? stack[stack.length - 1].node : files.get(fileId);
+      if (parent === undefined) {
+        continue;
       }
-
-      const isLeaf = stack.length === 0 || stack[stack.length - 1].level >= level + 1;
       const nextIsDeeper =
         headings.indexOf(heading) + 1 < headings.length &&
         headings[headings.indexOf(heading) + 1].outline.length > level;
-
-      if (nextIsDeeper) {
-        const details = document.createElement("details");
-        const nodeSummary = document.createElement("summary");
-        nodeSummary.append(button);
-        details.append(nodeSummary);
-        const childUl = document.createElement("ul");
-        details.append(childUl);
-        item.append(details);
-
-        const node: HeadingNode = { heading, children: [], button, item, details };
-        nodes.push(node);
-        attachSelect(button, node, options);
-
-        const parent = stack[stack.length - 1];
-        if (parent === undefined) {
-          ul.append(item);
-        } else {
-          parent.node.children.push(node);
-          parent.ul.append(item);
-        }
-        stack.push({ level, node, ul: childUl });
-      } else {
-        item.classList.add("heading-tree-leaf");
-        item.append(button);
-        const node: HeadingNode = { heading, children: [], button, item, details: null };
-        nodes.push(node);
-        attachSelect(button, node, options);
-
-        const parent = stack[stack.length - 1];
-        if (parent === undefined) {
-          ul.append(item);
-        } else {
-          parent.node.children.push(node);
-          parent.ul.append(item);
-        }
+      const disabled = fileId !== options.fileId || heading.id === options.currentHeadingId;
+      const node = createNode(
+        nodeLabel(heading),
+        fileId,
+        disabled,
+        parent,
+        nextIsDeeper,
+        [["data-heading-id", heading.id]]
+      );
+      node.heading = heading;
+      if (heading.id === options.currentHeadingId) {
+        node.item.classList.add("heading-tree-current");
       }
+      allNodes.push(node);
+      nodeByItem.set(node.item, node);
+      stack.push({ node, level });
     }
   }
 
-  applyInitialOpenState(files, nodes, options);
-  restoreOrApplySearch(search, list, empty, files, nodes, options);
+  /** The nodes the keyboard can reach right now, in DOM order. */
+  const visibleNodes = (): HeadingNode[] => {
+    const result: HeadingNode[] = [];
+    const walk = (nodes: HeadingNode[]): void => {
+      for (const node of nodes) {
+        if (node.item.hidden) {
+          continue;
+        }
+        result.push(node);
+        if (node.group !== null && !node.group.hidden) {
+          walk(node.children);
+        }
+      }
+    };
+    walk(rootNodes);
+    return result;
+  };
 
-  // Roving tabindex: exactly one node button stays in the tab order, and the
-  // arrow keys move the focus between the visible nodes.
-  const updateRovingTabindex = (): void => {
-    const focusable = nodes.filter(isFocusable);
-    for (const node of nodes) {
-      node.button.tabIndex = -1;
-    }
-    const focusedNode = nodes.find((node) => node.button === document.activeElement);
-    if (focusedNode !== undefined && focusable.includes(focusedNode)) {
-      focusedNode.button.tabIndex = 0;
+  /** Sets group visibility and aria-expanded together, so both stay in step. */
+  const setExpanded = (node: HeadingNode, open: boolean): void => {
+    if (node.group === null) {
       return;
     }
-    const current = focusable.find((node) => node.heading.id === options.currentHeadingId);
-    const target = current ?? focusable[0];
+    node.group.hidden = !open;
+    node.item.setAttribute("aria-expanded", open ? "true" : "false");
+  };
+
+  /** Puts the roving tab stop on one node. All other items leave the tab order. */
+  const setTabStop = (node: HeadingNode): void => {
+    for (const other of allNodes) {
+      other.item.tabIndex = -1;
+    }
+    node.item.tabIndex = 0;
+  };
+
+  /** Moves the roving tab stop to the focused node, the current heading, or the first node. */
+  const updateRovingTabindex = (): void => {
+    const visible = visibleNodes();
+    const active = document.activeElement;
+    const activeNode = active instanceof HTMLElement ? nodeByItem.get(active) : undefined;
+    const target =
+      activeNode !== undefined && visible.includes(activeNode)
+        ? activeNode
+        : visible.find((node) => node.heading !== null && node.heading.id === options.currentHeadingId);
     if (target !== undefined) {
-      target.button.tabIndex = 0;
+      setTabStop(target);
+      return;
+    }
+    for (const node of allNodes) {
+      node.item.tabIndex = -1;
+    }
+    if (visible.length > 0) {
+      visible[0].item.tabIndex = 0;
     }
   };
 
-  updateRovingTabindex();
+  const select = (node: HeadingNode): void => {
+    if (!isSelectable(node) || node.heading === null) {
+      return;
+    }
+    options.onSelect(node.heading);
+    for (const other of tree.querySelectorAll(".heading-tree-selected")) {
+      other.classList.remove("heading-tree-selected");
+    }
+    node.item.classList.add("heading-tree-selected");
+  };
 
-  // Tree navigation follows the ARIA tree pattern. ArrowRight and ArrowLeft
-  // open and close a node with children; on a leaf or a closed group,
-  // ArrowLeft moves to the parent.
-  for (const node of nodes) {
-    node.button.addEventListener("keydown", (event: KeyboardEvent) => {
-      if (!event.key.startsWith("Arrow") && event.key !== "Home" && event.key !== "End") {
-        return;
-      }
-      const focusable = nodes.filter(isFocusable);
-      const index = focusable.indexOf(node);
-      const move = (target: HeadingNode | undefined): void => {
-        if (target === undefined) {
-          return;
-        }
-        event.preventDefault();
-        node.button.tabIndex = -1;
-        target.button.tabIndex = 0;
-        target.button.focus();
-      };
-      switch (event.key) {
-        case "ArrowDown":
-          move(focusable[index + 1]);
-          break;
-        case "ArrowUp":
-          move(focusable[index - 1]);
-          break;
-        case "Home":
-          move(focusable[0]);
-          break;
-        case "End":
-          move(focusable[focusable.length - 1]);
-          break;
-        case "ArrowRight":
-          if (node.details !== null && !node.details.open) {
-            event.preventDefault();
-            node.details.open = true;
-          } else {
-            move(focusable[index + 1]);
-          }
-          break;
-        case "ArrowLeft": {
-          if (node.details !== null && node.details.open) {
-            event.preventDefault();
-            node.details.open = false;
-            break;
-          }
-          move(findParent(focusable, node));
-          break;
-        }
-      }
-    });
-  }
+  const focusNode = (node: HeadingNode | undefined): void => {
+    if (node === undefined) {
+      return;
+    }
+    setTabStop(node);
+    node.item.focus();
+  };
 
-  search.addEventListener("input", () => {
-    applySearch(search, list, empty, files, nodes, options);
-    updateRovingTabindex();
+  tree.addEventListener("click", (event: MouseEvent) => {
+    const target = event.target instanceof HTMLElement ? nodeByItem.get(event.target) : undefined;
+    if (target === undefined) {
+      return;
+    }
+    if (!isSelectable(target)) {
+      // Disabled nodes only toggle their group, like the old disclosure.
+      if (target.group !== null) {
+        setExpanded(target, target.group.hidden);
+      }
+      return;
+    }
+    select(target);
   });
+
+  tree.addEventListener("keydown", (event: KeyboardEvent) => {
+    const handledKeys = [
+      "ArrowDown",
+      "ArrowUp",
+      "ArrowLeft",
+      "ArrowRight",
+      "Home",
+      "End",
+      "Enter",
+      " "
+    ];
+    if (!(event.target instanceof HTMLElement) || !handledKeys.includes(event.key)) {
+      return;
+    }
+    const node = nodeByItem.get(event.target);
+    if (node === undefined) {
+      return;
+    }
+    const visible = visibleNodes();
+    const index = visible.indexOf(node);
+    const move = (target: HeadingNode | undefined): void => {
+      if (target !== undefined) {
+        event.preventDefault();
+        focusNode(target);
+      }
+    };
+    switch (event.key) {
+      case "ArrowDown":
+        move(visible[index + 1]);
+        break;
+      case "ArrowUp":
+        move(visible[index - 1]);
+        break;
+      case "Home":
+        move(visible[0]);
+        break;
+      case "End":
+        move(visible[visible.length - 1]);
+        break;
+      case "ArrowRight":
+        if (node.group !== null && node.group.hidden) {
+          event.preventDefault();
+          setExpanded(node, true);
+        } else {
+          move(visible[index + 1]);
+        }
+        break;
+      case "ArrowLeft":
+        if (node.group !== null && !node.group.hidden) {
+          event.preventDefault();
+          setExpanded(node, false);
+        } else {
+          move(node.parent ?? undefined);
+        }
+        break;
+      case "Enter":
+      case " ":
+        event.preventDefault();
+        select(node);
+        break;
+    }
+  });
+
   search.addEventListener("keydown", (event: KeyboardEvent) => {
     if (event.key === "Enter") {
       event.preventDefault();
     }
   });
 
+  /** Opens the current file and the path to the current heading, and shows all items. */
+  const applyInitialOpenState = (): void => {
+    for (const node of allNodes) {
+      node.item.hidden = false;
+    }
+    const currentPath = pathOfCurrent(allNodes, options.currentHeadingId);
+    for (const fileNode of rootNodes) {
+      setExpanded(fileNode, fileNode.fileId === options.fileId);
+    }
+    for (const node of allNodes) {
+      if (currentPath.has(node) && node.group !== null) {
+        setExpanded(node, true);
+      }
+    }
+    empty.hidden = true;
+    list.hidden = false;
+  };
+
+  /** Shows only the matches, their ancestor path, and their file groups. */
+  const applySearchFilter = (query: string): void => {
+    const matches = (node: HeadingNode): boolean => {
+      const heading = node.heading;
+      if (heading === null) {
+        return false;
+      }
+      return (
+        heading.outline.join(" / ").toLowerCase().includes(query) ||
+        (heading.todo !== null && heading.todo.toLowerCase().includes(query))
+      );
+    };
+
+    const keep = new Set<HeadingNode>();
+    for (const node of allNodes) {
+      if (matches(node)) {
+        let parent: HeadingNode | null = node;
+        while (parent !== null) {
+          keep.add(parent);
+          parent = parent.parent;
+        }
+      }
+    }
+
+    for (const node of allNodes) {
+      if (node.heading === null) {
+        node.item.hidden = !node.children.some((child) => keep.has(child));
+      } else {
+        node.item.hidden = !keep.has(node);
+      }
+      if (node.group !== null) {
+        setExpanded(node, keep.has(node));
+      }
+    }
+
+    const anyVisible = visibleNodes().length > 0;
+    empty.hidden = anyVisible;
+    list.hidden = !anyVisible;
+  };
+
+  applyInitialOpenState();
+  updateRovingTabindex();
+
+  search.addEventListener("input", () => {
+    const query = search.value.trim().toLowerCase();
+    if (query === "") {
+      applyInitialOpenState();
+    } else {
+      applySearchFilter(query);
+    }
+    updateRovingTabindex();
+    // A search that hides the focused node must not leave the focus there.
+    const active = document.activeElement;
+    const activeNode = active instanceof HTMLElement ? nodeByItem.get(active) : undefined;
+    if (activeNode !== undefined && activeNode.item.hidden) {
+      search.focus();
+    }
+  });
+
   requestAnimationFrame(() => {
-    const current = nodes.find((node) => node.heading.id === options.currentHeadingId);
-    current?.button.scrollIntoView({ block: "nearest" });
+    const current = allNodes.find(
+      (node) => node.heading !== null && node.heading.id === options.currentHeadingId
+    );
+    current?.item.scrollIntoView({ block: "nearest" });
   });
 
   return root;
@@ -247,153 +424,16 @@ function nodeLabel(heading: Heading): string {
   return parts.join(" ");
 }
 
-function attachSelect(
-  button: HTMLButtonElement,
-  node: HeadingNode,
-  options: HeadingTreeOptions
-): void {
-  button.addEventListener("click", (event: MouseEvent) => {
-    event.preventDefault();
-    options.onSelect(node.heading);
-    for (const other of document.querySelectorAll(".heading-tree-selected")) {
-      other.classList.remove("heading-tree-selected");
-    }
-    button.classList.add("heading-tree-selected");
-  });
-}
-
-function applyInitialOpenState(
-  files: Map<string, HTMLDetailsElement>,
-  nodes: HeadingNode[],
-  options: HeadingTreeOptions
-): void {
-  const currentPath = pathOfCurrent(nodes, options.currentHeadingId);
-  for (const [fileId, details] of files) {
-    details.open = fileId === options.fileId;
-  }
-  for (const node of nodes) {
-    if (currentPath.has(node.heading.id) && node.details !== null) {
-      node.details.open = true;
-    }
-  }
-}
-
-function pathOfCurrent(nodes: HeadingNode[], currentHeadingId: string): Set<string> {
-  const path = new Set<string>();
-  const find = (list: HeadingNode[], trail: string[]): string[] | null => {
-    for (const node of list) {
-      const next = [...trail, node.heading.id];
-      if (node.heading.id === currentHeadingId) {
-        return next;
-      }
-      const found = find(node.children, next);
-      if (found !== null) {
-        return found;
-      }
-    }
-    return null;
-  };
-  const found = find(nodes, []);
-  if (found !== null) {
-    for (const id of found) {
-      path.add(id);
-    }
+/** The nodes on the path from a file root to the current heading. */
+function pathOfCurrent(nodes: HeadingNode[], currentHeadingId: string): Set<HeadingNode> {
+  const current = nodes.find(
+    (node) => node.heading !== null && node.heading.id === currentHeadingId
+  );
+  const path = new Set<HeadingNode>();
+  let parent: HeadingNode | null = current ?? null;
+  while (parent !== null) {
+    path.add(parent);
+    parent = parent.parent;
   }
   return path;
-}
-
-function restoreOrApplySearch(
-  search: HTMLInputElement,
-  list: HTMLElement,
-  empty: HTMLElement,
-  files: Map<string, HTMLDetailsElement>,
-  nodes: HeadingNode[],
-  options: HeadingTreeOptions
-): void {
-  if (search.value.trim() === "") {
-    applyInitialOpenState(files, nodes, options);
-    for (const node of nodes) {
-      node.item.hidden = false;
-    }
-    for (const details of files.values()) {
-      details.hidden = false;
-    }
-    empty.hidden = true;
-    list.hidden = false;
-  } else {
-    applySearch(search, list, empty, files, nodes, options);
-  }
-}
-
-function applySearch(
-  search: HTMLInputElement,
-  list: HTMLElement,
-  empty: HTMLElement,
-  files: Map<string, HTMLDetailsElement>,
-  nodes: HeadingNode[],
-  options: HeadingTreeOptions
-): void {
-  const query = search.value.trim().toLowerCase();
-
-  if (query === "") {
-    restoreOrApplySearch(search, list, empty, files, nodes, options);
-    return;
-  }
-
-  const childrenOf = new Map<string, HeadingNode[]>();
-  for (const node of nodes) {
-    node.item.hidden = true;
-    childrenOf.set(node.heading.id, node.children);
-  }
-
-  const matches = (node: HeadingNode): boolean => {
-    const heading = node.heading;
-    return (
-      heading.outline.join(" / ").toLowerCase().includes(query) ||
-      (heading.todo !== null && heading.todo.toLowerCase().includes(query))
-    );
-  };
-
-  const visibleIds = new Set<string>();
-  for (const node of nodes) {
-    if (matches(node)) {
-      visibleIds.add(node.heading.id);
-      let parent: HeadingNode | undefined = findParent(nodes, node);
-      while (parent !== undefined) {
-        visibleIds.add(parent.heading.id);
-        parent = findParent(nodes, parent);
-      }
-    }
-  }
-
-  for (const node of nodes) {
-    if (visibleIds.has(node.heading.id)) {
-      node.item.hidden = false;
-      node.details?.setAttribute("open", "");
-    }
-  }
-
-  let anyVisible = false;
-  for (const [fileId, details] of files) {
-    const hasVisible = nodes.some(
-      (node) => node.heading.file_id === fileId && visibleIds.has(node.heading.id)
-    );
-    details.hidden = !hasVisible;
-    if (hasVisible) {
-      details.setAttribute("open", "");
-      anyVisible = true;
-    }
-  }
-  void options;
-  empty.hidden = anyVisible;
-  list.hidden = !anyVisible;
-}
-
-function findParent(nodes: HeadingNode[], node: HeadingNode): HeadingNode | undefined {
-  for (const candidate of nodes) {
-    if (candidate.children.includes(node)) {
-      return candidate;
-    }
-  }
-  return undefined;
 }

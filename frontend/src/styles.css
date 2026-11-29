@@ -346,26 +346,31 @@ body {
   padding: 4px;
 }
 
-.heading-tree ul {
-  list-style: none;
+.heading-tree-group {
   margin: 0;
-  padding-left: 12px;
+  padding-left: calc(1em + 4px);
 }
 
-.heading-tree summary {
+.heading-tree-node {
   display: flex;
   align-items: baseline;
   gap: 4px;
-  list-style: none;
+  color: inherit;
   cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 4px;
+  min-width: 0;
 }
 
-/* Safari still draws its own triangle without this rule. */
-.heading-tree summary::-webkit-details-marker {
-  display: none;
+.heading-tree-node-label {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
-.heading-tree summary::before {
+/* Branch nodes draw a disclosure triangle; leaf nodes get a spacer so the
+   labels line up. */
+.heading-tree-node[aria-expanded]::before {
   content: "▾";
   flex: none;
   width: 1em;
@@ -374,34 +379,17 @@ body {
   transition: transform 0.15s ease;
 }
 
-.heading-tree details[open] > summary::before {
+.heading-tree-node[aria-expanded="true"]::before {
   transform: none;
 }
 
-.heading-tree-node {
-  border: none;
-  background: transparent;
-  color: inherit;
-  text-align: left;
-  font: inherit;
-  cursor: pointer;
-  padding: 2px 4px;
-  border-radius: 4px;
-  min-width: 0;
-  white-space: normal;
-  overflow-wrap: anywhere;
+.heading-tree-node:not([aria-expanded])::before {
+  content: "";
+  flex: none;
+  width: 1em;
 }
 
-.heading-tree-leaf {
-  padding-left: calc(1em + 4px);
-}
-
-.heading-tree-leaf > .heading-tree-node {
-  display: inline-block;
-  max-width: 100%;
-}
-
-.heading-tree-node:disabled {
+.heading-tree-node[aria-disabled="true"] {
   opacity: 0.6;
   cursor: default;
 }

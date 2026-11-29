@@ -9,12 +9,17 @@
  *   axis; touching edges count as overlap.
  * - Candidates in a direction sort by: perpendicular overlap first, then
  *   distance on the requested axis, then center distance on the
- *   perpendicular axis, then start time, then end time, then ID.
+ *   perpendicular axis, then start time, then end time, then event ID,
+ *   then stable rendered geometry.
  * - Navigation never wraps. A direction with no candidate keeps focus where
  *   it is. Home and End use chronological order instead of visual position.
+ * - One clock can render as several segments, for example when it crosses
+ *   midnight. FullCalendar gives every segment the same event ID. Each
+ *   segment takes part in navigation on its own; the event ID stays data
+ *   and never identifies a segment.
  *
  * The module is independent of FullCalendar. calendar.ts feeds mounted
- * clocks in and applies the results to the DOM.
+ * segments in and applies the results to the DOM.
  */
 
 export type Direction = "up" | "down" | "left" | "right";
@@ -27,9 +32,15 @@ export interface Rectangle {
   readonly bottom: number;
 }
 
-/** One clock as the pure navigation functions see it. */
+/** One rendered clock segment as the pure navigation functions see it. */
 export interface SpatialClock {
-  readonly id: string;
+  /**
+   * Stable identity of one rendered segment; equal keys mean the same
+   * segment. The focus controller uses the rendered element as the key.
+   */
+  readonly key: object;
+  /** Backend event ID of the clock that renders as this segment. */
+  readonly eventId: string;
   readonly start: Date;
   readonly end: Date;
   /** Rendered rectangle, fresh at navigation time; stale geometry gives wrong results. */
@@ -42,11 +53,13 @@ export interface EventLike {
   readonly extendedProps: Record<string, unknown>;
 }
 
-/** One mounted editable clock as calendar.ts reports it to the focus controller. */
-export interface MountedClock {
-  readonly id: string;
+/** One mounted editable clock segment as calendar.ts reports it to the focus controller. */
+export interface MountedSegment {
+  /** Backend event ID of the clock; all segments of one clock share it. */
+  readonly eventId: string;
   readonly start: Date;
   readonly end: Date;
+  /** Rendered element; identifies the segment in the registry. */
   readonly element: HTMLElement;
 }
 
@@ -109,17 +122,19 @@ function overlapsOnAxis(a: Rectangle, b: Rectangle, axis: "x" | "y"): boolean {
 }
 
 /**
- * Finds the clock that lies nearest to the current clock in the visual
- * direction, using the priority rules from the module comment. The result
- * does not depend on the order of `clocks`. Returns null when the current
- * clock is unknown or no clock lies in the direction.
+ * Finds the segment that lies nearest to the current segment in the visual
+ * direction, using the priority rules from the module comment. Segments of
+ * one clock tie on start, end, and event ID, so the rendered geometry is
+ * the final tie-breaker. The result does not depend on the order of
+ * `clocks`. Returns null when the current segment is unknown or no segment
+ * lies in the direction.
  */
 export function findClockInDirection(
-  currentId: string,
+  currentKey: object,
   clocks: readonly SpatialClock[],
   direction: Direction
 ): SpatialClock | null {
-  const current = clocks.find((clock) => clock.id === currentId);
+  const current = clocks.find((clock) => clock.key === currentKey);
   if (current === undefined) {
     return null;
   }
@@ -130,7 +145,7 @@ export function findClockInDirection(
   const side = direction === "up" || direction === "left" ? -1 : 1;
 
   const ranked = clocks
-    .filter((clock) => clock.id !== currentId)
+    .filter((clock) => clock.key !== currentKey)
     .filter(
       (clock) =>
         side * (centerOf(clock.rect, primaryAxis) - centerOf(current.rect, primaryAxis)) > 0
@@ -152,7 +167,9 @@ export function findClockInDirection(
         a.perpendicularDistance - b.perpendicularDistance ||
         a.clock.start.getTime() - b.clock.start.getTime() ||
         a.clock.end.getTime() - b.clock.end.getTime() ||
-        compareIds(a.clock.id, b.clock.id)
+        compareIds(a.clock.eventId, b.clock.eventId) ||
+        a.clock.rect.top - b.clock.rect.top ||
+        a.clock.rect.left - b.clock.rect.left
     );
 
   return ranked.length > 0 ? ranked[0].clock : null;
@@ -162,11 +179,13 @@ function chronologicalCompare(a: SpatialClock, b: SpatialClock): number {
   return (
     a.start.getTime() - b.start.getTime() ||
     a.end.getTime() - b.end.getTime() ||
-    compareIds(a.id, b.id)
+    compareIds(a.eventId, b.eventId) ||
+    a.rect.top - b.rect.top ||
+    a.rect.left - b.rect.left
   );
 }
 
-/** Returns the clock with the earliest start time; ties break on end time, then ID. */
+/** Returns the clock with the earliest start time; ties break on end time, event ID, and geometry. */
 export function firstClockInTimeOrder(clocks: readonly SpatialClock[]): SpatialClock | null {
   if (clocks.length === 0) {
     return null;
@@ -174,7 +193,7 @@ export function firstClockInTimeOrder(clocks: readonly SpatialClock[]): SpatialC
   return [...clocks].sort(chronologicalCompare)[0];
 }
 
-/** Returns the clock with the latest start time; ties break on end time, then ID. */
+/** Returns the clock with the latest start time; ties break on end time, event ID, and geometry. */
 export function lastClockInTimeOrder(clocks: readonly SpatialClock[]): SpatialClock | null {
   if (clocks.length === 0) {
     return null;
@@ -183,29 +202,27 @@ export function lastClockInTimeOrder(clocks: readonly SpatialClock[]): SpatialCl
 }
 
 /**
- * Owns the roving tab stop over the mounted editable clocks.
+ * Owns the roving tab stop over the mounted editable clock segments.
  *
- * Exactly one registered clock has tabIndex 0 and every other clock has -1,
- * so Tab reaches the group once and leaves it again. The controller keeps
- * the tab stop valid when clocks mount or unmount, and it moves DOM focus
- * on spatial navigation. calendar.ts calls register and unregister from the
- * FullCalendar mount hooks, reports focus through handleFocus, and
- * delegates unmodified navigation keys to handleNavigationKey.
+ * Exactly one registered segment has tabIndex 0 and every other segment has
+ * -1, so Tab reaches the group once and leaves it again. The registry is
+ * keyed by the rendered element, because one clock can render as several
+ * segments that all carry the same event ID. The controller keeps the tab
+ * stop valid when segments mount or unmount, moves DOM focus on spatial
+ * navigation, and repairs focus after a refresh through reconcile.
+ * calendar.ts calls register and unregister from the FullCalendar mount
+ * hooks and delegates unmodified navigation keys to handleNavigationKey.
  */
 export class ClockFocusController {
-  /** Mounted clocks by event ID; a missing entry means the clock is not on screen. */
-  private clocks = new Map<string, MountedClock>();
-  /** ID of the clock with tabIndex 0, or null while no clock is registered. */
-  private activeId: string | null = null;
-  /**
-   * ID of the clock whose element held DOM focus when it unmounted and that
-   * has not mounted again. Null when no clock waits for focus restoration.
-   */
-  private pendingRestoreId: string | null = null;
+  /** Mounted segments by rendered element; a missing entry means the segment is not on screen. */
+  private segments = new Map<HTMLElement, MountedSegment>();
+  /** Element that owns the tab stop, or null while no segment is registered. */
+  private activeSegment: HTMLElement | null = null;
   /**
    * True once navigation or a focus change picked the tab stop on purpose.
-   * While false, the tab stop keeps following the first clock in time order,
-   * so the entry point is stable no matter in which order events mount.
+   * While false, the tab stop keeps following the first segment in time
+   * order, so the entry point is stable no matter in which order events
+   * mount.
    */
   private interacted = false;
   private readRect: (element: HTMLElement) => Rectangle;
@@ -214,68 +231,49 @@ export class ClockFocusController {
     this.readRect = options.readRect ?? rectangleOf;
   }
 
-  /** Adds a mounted clock and repairs the tab stop. Call from the event mount hook. */
-  register(clock: MountedClock): void {
-    this.clocks.set(clock.id, clock);
-    if (this.pendingRestoreId === clock.id) {
-      // A refresh removed the focused element, and this clock is its
-      // replacement. It takes back the tab stop and the DOM focus, but only
-      // while no other control took focus in between.
-      this.pendingRestoreId = null;
-      this.interacted = true;
-      this.activate(clock.id);
-      const owner = document.activeElement;
-      if (owner === null || owner === document.body) {
-        clock.element.focus();
-      }
-      return;
-    }
-    const activeValid = this.activeId !== null && this.clocks.has(this.activeId);
+  /** Adds a mounted segment and repairs the tab stop. Call from the event mount hook. */
+  register(segment: MountedSegment): void {
+    this.segments.set(segment.element, segment);
+    const activeValid = this.activeSegment !== null && this.segments.has(this.activeSegment);
     if (activeValid && this.interacted) {
-      clock.element.tabIndex = -1;
+      segment.element.tabIndex = -1;
       return;
     }
-    // Without user interaction, or without a valid tab stop, the first clock
-    // in time order owns the tab stop.
+    // Without user interaction, or without a valid tab stop, the first
+    // segment in time order owns the tab stop.
     const first = firstClockInTimeOrder(this.spatialClocks());
     if (first !== null) {
-      this.activate(first.id);
+      this.activate(first.key as HTMLElement);
     }
   }
 
-  /** Removes an unmounted clock and repairs the tab stop. Call from the event unmount hook. */
-  unregister(id: string): void {
-    const clock = this.clocks.get(id);
-    if (clock === undefined) {
+  /** Removes one unmounted segment and repairs the tab stop. Call from the event unmount hook. */
+  unregister(element: HTMLElement): void {
+    const segment = this.segments.get(element);
+    if (segment === undefined) {
       return;
     }
-    // The unmount hook runs before FullCalendar detaches the element, so the
-    // element still holds the focus here. Remember the clock, because its
-    // replacement may arrive within the same refresh.
-    if (clock.element.contains(document.activeElement)) {
-      this.pendingRestoreId = id;
-    }
-    this.clocks.delete(id);
-    if (this.activeId === id) {
-      this.activeId = null;
-      clock.element.tabIndex = -1;
-      const next = firstClockInTimeOrder(this.spatialClocks());
+    this.segments.delete(element);
+    if (this.activeSegment === element) {
+      this.activeSegment = null;
+      element.tabIndex = -1;
+      const next = this.firstChronologicalSegment();
       if (next !== null) {
-        this.activate(next.id);
+        this.activate(next.element);
       }
     }
   }
 
-  /** ID of the clock that currently owns the tab stop, or null when none does. */
-  get activeClockId(): string | null {
-    return this.activeId;
+  /** Element that owns the tab stop, or null when no segment is registered. */
+  get activeElement(): HTMLElement | null {
+    return this.activeSegment;
   }
 
-  /** Makes the focused clock the active tab stop. Call from the focus event of a clock element. */
-  handleFocus(id: string): void {
-    if (this.clocks.has(id) && id !== this.activeId) {
+  /** Makes the focused segment the active tab stop. Call from the focus event of a clock element. */
+  handleFocus(element: HTMLElement): void {
+    if (this.segments.has(element) && element !== this.activeSegment) {
       this.interacted = true;
-      this.activate(id);
+      this.activate(element);
     }
   }
 
@@ -283,19 +281,19 @@ export class ClockFocusController {
    * Applies an unmodified navigation key. Arrows and Vim aliases move in the
    * visual direction; Home and End jump to the chronological boundaries.
    * Modified keys return false so the edit shortcuts keep working.
-   * preventDefault stops page scrolling even when no clock lies in the
+   * preventDefault stops page scrolling even when no segment lies in the
    * requested direction. Returns true when the key was a navigation key.
    */
-  handleNavigationKey(event: KeyboardEvent, currentId: string): boolean {
+  handleNavigationKey(event: KeyboardEvent, currentElement: HTMLElement): boolean {
     if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) {
       return false;
     }
     const direction = directionForKey(event.key);
     if (direction !== null) {
       event.preventDefault();
-      const next = findClockInDirection(currentId, this.spatialClocks(), direction);
+      const next = findClockInDirection(currentElement, this.spatialClocks(), direction);
       if (next !== null) {
-        this.navigateTo(next.id);
+        this.navigateTo(next.key as HTMLElement);
       }
       return true;
     }
@@ -306,37 +304,44 @@ export class ClockFocusController {
           ? firstClockInTimeOrder(this.spatialClocks())
           : lastClockInTimeOrder(this.spatialClocks());
       if (boundary !== null) {
-        this.navigateTo(boundary.id);
+        this.navigateTo(boundary.key as HTMLElement);
       }
       return true;
     }
     return false;
   }
 
-  /** Snapshot of the mounted clocks with freshly read geometry. */
+  /** Snapshot of the mounted segments with freshly read geometry. */
   private spatialClocks(): SpatialClock[] {
-    return [...this.clocks.values()].map((clock) => ({
-      id: clock.id,
-      start: clock.start,
-      end: clock.end,
-      rect: this.readRect(clock.element)
+    return [...this.segments.values()].map((segment) => ({
+      key: segment.element,
+      eventId: segment.eventId,
+      start: segment.start,
+      end: segment.end,
+      rect: this.readRect(segment.element)
     }));
   }
 
-  private activate(id: string): void {
-    this.activeId = id;
-    for (const [clockId, clock] of this.clocks) {
-      clock.element.tabIndex = clockId === id ? 0 : -1;
+  private firstChronologicalSegment(): MountedSegment | null {
+    const first = firstClockInTimeOrder(this.spatialClocks());
+    // The controller builds the keys itself, so a key is always its element.
+    return first !== null ? (this.segments.get(first.key as HTMLElement) ?? null) : null;
+  }
+
+  private activate(element: HTMLElement): void {
+    this.activeSegment = element;
+    for (const [segmentElement] of this.segments) {
+      segmentElement.tabIndex = segmentElement === element ? 0 : -1;
     }
   }
 
-  private navigateTo(id: string): void {
-    const clock = this.clocks.get(id);
-    if (clock === undefined) {
+  private navigateTo(element: HTMLElement): void {
+    const segment = this.segments.get(element);
+    if (segment === undefined) {
       return;
     }
     this.interacted = true;
-    this.activate(id);
-    clock.element.focus();
+    this.activate(element);
+    segment.element.focus();
   }
 }

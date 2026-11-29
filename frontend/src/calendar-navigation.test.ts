@@ -29,11 +29,18 @@ function dayRect(day: number, startHour: number, endHour: number): Rectangle {
   };
 }
 
+/** Times and geometry of a clock on day `day` (0-based) from `startHour` to `endHour`. */
 function clock(id: string, day: number, startHour: number, endHour: number): SpatialClock {
   const dayStart = new Date(`2025-06-0${day + 2}T00:00:00`);
   const start = new Date(dayStart.getTime() + startHour * 60 * 60 * 1000);
   const end = new Date(dayStart.getTime() + endHour * 60 * 60 * 1000);
-  return { id, start, end, rect: dayRect(day, startHour, endHour) };
+  return {
+    key: { segment: id },
+    eventId: id,
+    start,
+    end,
+    rect: dayRect(day, startHour, endHour)
+  };
 }
 
 function element(): HTMLElement {
@@ -50,12 +57,12 @@ afterEach(() => {
   rectsByElement.clear();
 });
 
-/** A mounted clock for the controller tests, with times and geometry from the same grid as the spatial tests. */
-function mounted(id: string, day: number, startHour: number, endHour: number) {
-  const spatial = clock(id, day, startHour, endHour);
+/** A mounted segment for the controller tests, with times and geometry from the same grid as the spatial tests. */
+function mounted(eventId: string, day: number, startHour: number, endHour: number) {
+  const spatial = clock(eventId, day, startHour, endHour);
   const clockElement = element();
   rectsByElement.set(clockElement, spatial.rect);
-  return { id, start: spatial.start, end: spatial.end, element: clockElement };
+  return { eventId, start: spatial.start, end: spatial.end, element: clockElement };
 }
 
 /** A controller whose geometry comes from rectsByElement instead of getBoundingClientRect. */
@@ -66,6 +73,10 @@ function testController(): ClockFocusController {
   });
 }
 
+function keydown(init: KeyboardEventInit): KeyboardEvent {
+  return new KeyboardEvent("keydown", { cancelable: true, ...init });
+}
+
 describe("findClockInDirection", () => {
   it("moves down to a clock in the same day column before a nearer clock in another column", () => {
     const current = clock("current", 1, 10, 11);
@@ -73,12 +84,12 @@ describe("findClockInDirection", () => {
     const sameColumn = clock("below", 1, 12, 13);
 
     const next = findClockInDirection(
-      "current",
+      current.key,
       [nearOtherColumn, sameColumn, current],
       "down"
     );
 
-    expect(next?.id).toBe("below");
+    expect(next?.eventId).toBe("below");
   });
 
   it("moves right to a clock at an overlapping time before a nearer clock at another time", () => {
@@ -87,12 +98,12 @@ describe("findClockInDirection", () => {
     const overlappingTime = clock("overlap", 2, 10.5, 11.5);
 
     const next = findClockInDirection(
-      "current",
+      current.key,
       [nearOtherTime, overlappingTime, current],
       "right"
     );
 
-    expect(next?.id).toBe("overlap");
+    expect(next?.eventId).toBe("overlap");
   });
 
   it("takes a diagonal clock when no clock overlaps on the perpendicular axis", () => {
@@ -100,9 +111,9 @@ describe("findClockInDirection", () => {
     const farDiagonal = clock("far", 2, 13, 14);
     const nearDiagonal = clock("near", 2, 9.5, 10.5);
 
-    const next = findClockInDirection("current", [farDiagonal, nearDiagonal, current], "right");
+    const next = findClockInDirection(current.key, [farDiagonal, nearDiagonal, current], "right");
 
-    expect(next?.id).toBe("near");
+    expect(next?.eventId).toBe("near");
   });
 
   it("ignores a clock behind the requested direction", () => {
@@ -110,10 +121,10 @@ describe("findClockInDirection", () => {
     const above = clock("above", 1, 8, 9);
     const below = clock("below", 1, 13, 14);
 
-    const next = findClockInDirection("current", [above, below, current], "up");
+    const next = findClockInDirection(current.key, [above, below, current], "up");
 
-    expect(next?.id).toBe("above");
-    const nothingBelow = findClockInDirection("current", [above, current], "down");
+    expect(next?.eventId).toBe("above");
+    const nothingBelow = findClockInDirection(current.key, [above, current], "down");
     expect(nothingBelow).toBeNull();
   });
 
@@ -122,9 +133,9 @@ describe("findClockInDirection", () => {
     const near = clock("near", 1, 12, 13);
     const far = clock("far", 1, 14, 15);
 
-    const next = findClockInDirection("current", [far, near, current], "down");
+    const next = findClockInDirection(current.key, [far, near, current], "down");
 
-    expect(next?.id).toBe("near");
+    expect(next?.eventId).toBe("near");
   });
 
   it("breaks a primary-distance tie with the perpendicular center distance", () => {
@@ -134,33 +145,41 @@ describe("findClockInDirection", () => {
     const closer = clock("closer", 0, 8, 9.5);
     const farther = clock("farther", 0, 12.5, 13.5);
 
-    const next = findClockInDirection("current", [farther, closer, current], "left");
+    const next = findClockInDirection(current.key, [farther, closer, current], "left");
 
-    expect(next?.id).toBe("closer");
+    expect(next?.eventId).toBe("closer");
   });
 
-  it("breaks a full distance tie with the start time and then the ID", () => {
+  it("breaks a full distance tie with the start time and then the event ID", () => {
     const current = clock("current", 1, 10, 11);
-    const sameRect = (id: string, startHour: number): SpatialClock => ({
-      id,
-      start: clock(id, 0, startHour, startHour + 1).start,
-      end: clock(id, 0, startHour, startHour + 1).end,
-      rect: dayRect(0, 10, 11)
-    });
+    const sameRect = (id: string, startHour: number): SpatialClock => {
+      const base = clock(id, 0, startHour, startHour + 1);
+      return { ...base, rect: dayRect(0, 10, 11) };
+    };
     const laterStart = sameRect("z-later", 11);
     const earlierStart = sameRect("a-earlier", 9);
     const twinA = sameRect("a-twin", 9);
     const twinB = sameRect("b-twin", 9);
 
-    const byStart = findClockInDirection(
-      "current",
-      [laterStart, earlierStart, current],
+    const byStart = findClockInDirection(current.key, [laterStart, earlierStart, current], "left");
+    expect(byStart?.eventId).toBe("a-earlier");
+
+    const byId = findClockInDirection(current.key, [twinB, twinA, current], "left");
+    expect(byId?.eventId).toBe("a-twin");
+  });
+
+  it("breaks a same-event tie between segments with the rendered geometry", () => {
+    const current = clock("current", 1, 10, 11);
+    const leftSegment = clock("multi", 0, 10, 11);
+    const rightSegment = clock("multi", 2, 10, 11);
+
+    const next = findClockInDirection(
+      current.key,
+      [rightSegment, leftSegment, current],
       "left"
     );
-    expect(byStart?.id).toBe("a-earlier");
 
-    const byId = findClockInDirection("current", [twinB, twinA, current], "left");
-    expect(byId?.id).toBe("a-twin");
+    expect(next?.key).toBe(leftSegment.key);
   });
 
   it("counts touching edges as perpendicular overlap", () => {
@@ -169,32 +188,28 @@ describe("findClockInDirection", () => {
     const touching = clock("touching", 1, 9, 10);
     const nearerButDetached = clock("detached", 2, 9.5, 10.5);
 
-    const next = findClockInDirection(
-      "current",
-      [nearerButDetached, touching, current],
-      "up"
-    );
+    const next = findClockInDirection(current.key, [nearerButDetached, touching, current], "up");
 
-    expect(next?.id).toBe("touching");
+    expect(next?.eventId).toBe("touching");
   });
 
   it("returns null for an empty candidate set", () => {
-    expect(findClockInDirection("current", [], "down")).toBeNull();
+    expect(findClockInDirection({ segment: "current" }, [], "down")).toBeNull();
   });
 
   it("returns null when the current clock is unknown", () => {
     const other = clock("other", 1, 10, 11);
-    expect(findClockInDirection("missing", [other], "down")).toBeNull();
+    expect(findClockInDirection({ segment: "missing" }, [other], "down")).toBeNull();
   });
 
   it("does not depend on the input order", () => {
     const current = clock("current", 1, 10, 11);
     const a = clock("a", 0, 8, 9.5);
     const b = clock("b", 2, 12.5, 13.5);
-    const forward = findClockInDirection("current", [a, b, current], "left");
-    const backward = findClockInDirection("current", [current, b, a], "left");
-    expect(forward?.id).toBe("a");
-    expect(backward?.id).toBe("a");
+    const forward = findClockInDirection(current.key, [a, b, current], "left");
+    const backward = findClockInDirection(current.key, [current, b, a], "left");
+    expect(forward?.eventId).toBe("a");
+    expect(backward?.eventId).toBe("a");
   });
 });
 
@@ -206,14 +221,14 @@ describe("chronological boundaries", () => {
     clock("d-long", 0, 9, 12)
   ];
 
-  it("orders the first clock by start time, end time, and ID", () => {
+  it("orders the first clock by start time, end time, and event ID", () => {
     const first = firstClockInTimeOrder(clocks);
-    expect(first?.id).toBe("b-long");
+    expect(first?.eventId).toBe("b-long");
   });
 
-  it("orders the last clock by start time, end time, and ID", () => {
+  it("orders the last clock by start time, end time, and event ID", () => {
     const last = lastClockInTimeOrder(clocks);
-    expect(last?.id).toBe("a-late");
+    expect(last?.eventId).toBe("a-late");
   });
 
   it("returns null without clocks", () => {
@@ -258,7 +273,7 @@ describe("isEditableClock", () => {
 });
 
 describe("ClockFocusController", () => {
-  it("gives the first clock in time order the only tab stop", () => {
+  it("gives the first segment in time order the only tab stop", () => {
     const controller = testController();
     const late = mounted("late", 1, 12, 13);
     const early = mounted("early", 0, 9, 10);
@@ -270,6 +285,108 @@ describe("ClockFocusController", () => {
     expect(late.element.tabIndex).toBe(-1);
   });
 
+  it("gives two segments of one event exactly one tab stop", () => {
+    const controller = testController();
+    const firstSegment = mounted("multi", 0, 10, 11);
+    const secondSegment = mounted("multi", 2, 10, 11);
+
+    controller.register(firstSegment);
+    controller.register(secondSegment);
+
+    const tabStops = [firstSegment.element, secondSegment.element].filter(
+      (element) => element.tabIndex === 0
+    );
+    expect(tabStops).toHaveLength(1);
+  });
+
+  it("keeps both segments of one event as navigation candidates", () => {
+    const controller = testController();
+    const firstSegment = mounted("multi", 0, 10, 11);
+    const secondSegment = mounted("multi", 2, 10, 11);
+    const other = mounted("other", 1, 10, 11);
+    controller.register(firstSegment);
+    controller.register(secondSegment);
+    controller.register(other);
+    other.element.focus();
+    controller.handleFocus(other.element);
+
+    controller.handleNavigationKey(keydown({ key: "ArrowLeft" }), other.element);
+    expect(document.activeElement).toBe(firstSegment.element);
+
+    controller.handleNavigationKey(keydown({ key: "ArrowRight" }), other.element);
+    expect(document.activeElement).toBe(secondSegment.element);
+  });
+
+  it("navigates from one segment of an event to its other segment", () => {
+    const controller = testController();
+    const firstSegment = mounted("multi", 0, 10, 11);
+    const secondSegment = mounted("multi", 2, 10, 11);
+    controller.register(firstSegment);
+    controller.register(secondSegment);
+    firstSegment.element.focus();
+    controller.handleFocus(firstSegment.element);
+
+    controller.handleNavigationKey(keydown({ key: "ArrowRight" }), firstSegment.element);
+
+    expect(document.activeElement).toBe(secondSegment.element);
+    expect(secondSegment.element.tabIndex).toBe(0);
+    expect(firstSegment.element.tabIndex).toBe(-1);
+  });
+
+  it("keeps the second segment registered when the first unmounts", () => {
+    const controller = testController();
+    const firstSegment = mounted("multi", 0, 10, 11);
+    const secondSegment = mounted("multi", 2, 10, 11);
+    const other = mounted("other", 1, 10, 11);
+    controller.register(firstSegment);
+    controller.register(secondSegment);
+    controller.register(other);
+    other.element.focus();
+    controller.handleFocus(other.element);
+
+    controller.unregister(firstSegment.element);
+
+    // The first segment is gone, so left finds nothing and focus stays.
+    controller.handleNavigationKey(keydown({ key: "ArrowLeft" }), other.element);
+    expect(document.activeElement).toBe(other.element);
+
+    // The second segment is still a candidate to the right.
+    controller.handleNavigationKey(keydown({ key: "ArrowRight" }), other.element);
+    expect(document.activeElement).toBe(secondSegment.element);
+  });
+
+  it("leaves no stale registration when the second segment unmounts", () => {
+    const controller = testController();
+    const firstSegment = mounted("multi", 0, 10, 11);
+    const secondSegment = mounted("multi", 2, 10, 11);
+    const other = mounted("other", 1, 10, 11);
+    controller.register(firstSegment);
+    controller.register(secondSegment);
+    controller.register(other);
+    other.element.focus();
+    controller.handleFocus(other.element);
+    controller.unregister(firstSegment.element);
+    controller.unregister(secondSegment.element);
+
+    controller.handleNavigationKey(keydown({ key: "ArrowRight" }), other.element);
+
+    expect(document.activeElement).toBe(other.element);
+    expect(controller.activeElement).toBe(other.element);
+  });
+
+  it("picks the same active segment in reverse registration order", () => {
+    const controller = testController();
+    const firstSegment = mounted("multi", 0, 10, 11);
+    const secondSegment = mounted("multi", 2, 10, 11);
+
+    controller.register(secondSegment);
+    controller.register(firstSegment);
+
+    expect(controller.activeElement).toBe(firstSegment.element);
+    expect(firstSegment.element.tabIndex).toBe(0);
+    expect(secondSegment.element.tabIndex).toBe(-1);
+  });
+
   it("moves focus and the tab stop with an arrow key", () => {
     const controller = testController();
     const top = mounted("top", 0, 9, 10);
@@ -278,10 +395,7 @@ describe("ClockFocusController", () => {
     controller.register(bottom);
     top.element.focus();
 
-    const handled = controller.handleNavigationKey(
-      new KeyboardEvent("keydown", { key: "ArrowDown", cancelable: true }),
-      "top"
-    );
+    const handled = controller.handleNavigationKey(keydown({ key: "ArrowDown" }), top.element);
 
     expect(handled).toBe(true);
     expect(document.activeElement).toBe(bottom.element);
@@ -297,16 +411,10 @@ describe("ClockFocusController", () => {
     controller.register(right);
     right.element.focus();
 
-    controller.handleNavigationKey(
-      new KeyboardEvent("keydown", { key: "h", cancelable: true }),
-      "right"
-    );
+    controller.handleNavigationKey(keydown({ key: "h" }), right.element);
     expect(document.activeElement).toBe(left.element);
 
-    controller.handleNavigationKey(
-      new KeyboardEvent("keydown", { key: "l", cancelable: true }),
-      "left"
-    );
+    controller.handleNavigationKey(keydown({ key: "l" }), left.element);
     expect(document.activeElement).toBe(right.element);
   });
 
@@ -325,10 +433,7 @@ describe("ClockFocusController", () => {
       { key: "j", metaKey: true },
       { key: "ArrowDown", shiftKey: true }
     ]) {
-      const handled = controller.handleNavigationKey(
-        new KeyboardEvent("keydown", { cancelable: true, ...init }),
-        "a"
-      );
+      const handled = controller.handleNavigationKey(keydown(init), a.element);
       expect(handled).toBe(false);
     }
     expect(document.activeElement).toBe(a.element);
@@ -341,12 +446,9 @@ describe("ClockFocusController", () => {
     controller.register(top);
     controller.register(bottom);
     bottom.element.focus();
-    controller.handleFocus("bottom");
+    controller.handleFocus(bottom.element);
 
-    const handled = controller.handleNavigationKey(
-      new KeyboardEvent("keydown", { key: "ArrowDown", cancelable: true }),
-      "bottom"
-    );
+    const handled = controller.handleNavigationKey(keydown({ key: "ArrowDown" }), bottom.element);
 
     expect(handled).toBe(true);
     expect(document.activeElement).toBe(bottom.element);
@@ -363,20 +465,14 @@ describe("ClockFocusController", () => {
     controller.register(latest);
     middle.element.focus();
 
-    controller.handleNavigationKey(
-      new KeyboardEvent("keydown", { key: "Home", cancelable: true }),
-      "middle"
-    );
+    controller.handleNavigationKey(keydown({ key: "Home" }), middle.element);
     expect(document.activeElement).toBe(earliest.element);
 
-    controller.handleNavigationKey(
-      new KeyboardEvent("keydown", { key: "End", cancelable: true }),
-      "earliest"
-    );
+    controller.handleNavigationKey(keydown({ key: "End" }), earliest.element);
     expect(document.activeElement).toBe(latest.element);
   });
 
-  it("makes a focused clock the active tab stop", () => {
+  it("makes a focused segment the active tab stop", () => {
     const controller = testController();
     const a = mounted("a", 0, 10, 11);
     const b = mounted("b", 0, 12, 13);
@@ -385,33 +481,35 @@ describe("ClockFocusController", () => {
     expect(a.element.tabIndex).toBe(0);
 
     b.element.focus();
-    controller.handleFocus("b");
+    controller.handleFocus(b.element);
 
     expect(b.element.tabIndex).toBe(0);
     expect(a.element.tabIndex).toBe(-1);
   });
 
-  it("keeps one tab stop when the active clock unmounts", () => {
+  it("keeps one tab stop when the active segment unmounts", () => {
     const controller = testController();
     const a = mounted("a", 0, 10, 11);
     const b = mounted("b", 0, 12, 13);
     controller.register(a);
     controller.register(b);
 
-    controller.unregister("a");
+    controller.unregister(a.element);
 
+    expect(controller.activeElement).toBe(b.element);
     expect(b.element.tabIndex).toBe(0);
     expect(a.element.tabIndex).toBe(-1);
   });
 
-  it("leaves no tab stop when the last clock unmounts", () => {
+  it("leaves no tab stop when the last segment unmounts", () => {
     const controller = testController();
     const a = mounted("a", 0, 10, 11);
     controller.register(a);
     expect(a.element.tabIndex).toBe(0);
 
-    controller.unregister("a");
+    controller.unregister(a.element);
 
+    expect(controller.activeElement).toBeNull();
     expect(a.element.tabIndex).toBe(-1);
     controller.register(a);
     expect(a.element.tabIndex).toBe(0);
@@ -419,7 +517,9 @@ describe("ClockFocusController", () => {
 
   it("reads the geometry at navigation time, not at registration time", () => {
     const rects = new Map<HTMLElement, Rectangle>();
-    const controller = new ClockFocusController({ readRect: (element_) => rects.get(element_) ?? { left: 0, top: 0, right: 100, bottom: 50 } });
+    const controller = new ClockFocusController({
+      readRect: (element_) => rects.get(element_) ?? { left: 0, top: 0, right: 100, bottom: 50 }
+    });
     const a = mounted("a", 0, 10, 11);
     const b = mounted("b", 0, 12, 13);
     controller.register(a);
@@ -428,115 +528,8 @@ describe("ClockFocusController", () => {
     rects.set(b.element, { left: 0, top: 500, right: 100, bottom: 550 });
     a.element.focus();
 
-    controller.handleNavigationKey(
-      new KeyboardEvent("keydown", { key: "ArrowDown", cancelable: true }),
-      "a"
-    );
+    controller.handleNavigationKey(keydown({ key: "ArrowDown" }), a.element);
 
     expect(document.activeElement).toBe(b.element);
-  });
-
-  it("restores the active clock and its focus after a refresh", () => {
-    const controller = testController();
-    const a = mounted("a", 0, 10, 11);
-    const b = mounted("b", 0, 12, 13);
-    controller.register(a);
-    controller.register(b);
-    b.element.focus();
-    controller.handleFocus("b");
-
-    // The unmount hook fires while the element is still attached, then
-    // FullCalendar removes it and the browser drops focus to the body.
-    controller.unregister("b");
-    b.element.remove();
-    expect(document.activeElement).toBe(document.body);
-
-    const replacement = mounted("b", 0, 12, 13);
-    controller.register(replacement);
-
-    expect(document.activeElement).toBe(replacement.element);
-    expect(replacement.element.tabIndex).toBe(0);
-    expect(a.element.tabIndex).toBe(-1);
-  });
-
-  it("keeps exactly one clock in the tab sequence after a refresh", () => {
-    const controller = testController();
-    const a = mounted("a", 0, 10, 11);
-    const b = mounted("b", 0, 12, 13);
-    controller.register(a);
-    controller.register(b);
-    a.element.focus();
-    controller.handleFocus("a");
-
-    for (const clock of [a, b]) {
-      controller.unregister(clock.id);
-      clock.element.remove();
-    }
-    const replacementA = mounted("a", 0, 10, 11);
-    const replacementB = mounted("b", 0, 12, 13);
-    controller.register(replacementB);
-    controller.register(replacementA);
-
-    const tabStops = [replacementA.element, replacementB.element].filter(
-      (element) => element.tabIndex === 0
-    );
-    expect(tabStops).toEqual([replacementA.element]);
-    expect(document.activeElement).toBe(replacementA.element);
-  });
-
-  it("does not steal focus from another control after a refresh", () => {
-    const controller = testController();
-    const a = mounted("a", 0, 10, 11);
-    controller.register(a);
-    a.element.focus();
-    controller.handleFocus("a");
-
-    controller.unregister("a");
-    a.element.remove();
-
-    const button = document.createElement("button");
-    document.body.append(button);
-    button.focus();
-
-    const replacement = mounted("a", 0, 10, 11);
-    controller.register(replacement);
-
-    expect(document.activeElement).toBe(button);
-    expect(replacement.element.tabIndex).toBe(0);
-  });
-
-  it("picks a valid new tab stop when the active clock disappears", () => {
-    const controller = testController();
-    const a = mounted("a", 0, 10, 11);
-    const b = mounted("b", 0, 12, 13);
-    controller.register(a);
-    controller.register(b);
-    b.element.focus();
-    controller.handleFocus("b");
-
-    // The clock is deleted, so it never mounts again.
-    controller.unregister("b");
-    b.element.remove();
-    const c = mounted("c", 0, 14, 15);
-    controller.register(c);
-
-    expect(controller.activeClockId).toBe("a");
-    expect(a.element.tabIndex).toBe(0);
-    expect(c.element.tabIndex).toBe(-1);
-  });
-
-  it("leaves no stale registry entry after a refresh with no editable clocks", () => {
-    const controller = testController();
-    const a = mounted("a", 0, 10, 11);
-    controller.register(a);
-    controller.unregister("a");
-    a.element.remove();
-
-    expect(controller.activeClockId).toBeNull();
-
-    const b = mounted("b", 0, 12, 13);
-    controller.register(b);
-    expect(controller.activeClockId).toBe("b");
-    expect(b.element.tabIndex).toBe(0);
   });
 });

@@ -239,17 +239,23 @@ const clockQueue = new ClockTimeQueue({
   }
 });
 
-/** Owns the roving tab stop and the spatial navigation over the mounted editable clocks. */
+/** Owns the roving tab stop and the spatial navigation over the mounted editable clock segments. */
 const clockFocus = new ClockFocusController();
 
 /**
- * Hands a mounted editable clock to the focus controller and reports every
- * focus gain back, so the tab stop follows the clock the user is on.
+ * Hands one mounted segment of an editable clock to the focus controller and
+ * reports every focus gain back, so the tab stop follows the clock the user
+ * is on. A cross-day clock renders as several segments that all carry the
+ * same event ID; the element identifies the segment, and the event ID stays
+ * available for dialog and edit actions.
  */
-function registerEditableClock(id: string, start: Date, end: Date, element: HTMLElement): void {
-  clockFocus.register({ id, start, end, element });
+function registerEditableSegment(event: EventApi, element: HTMLElement): void {
+  if (event.start === null || event.end === null) {
+    return;
+  }
+  clockFocus.register({ eventId: event.id, start: event.start, end: event.end, element });
   element.addEventListener("focus", () => {
-    clockFocus.handleFocus(id);
+    clockFocus.handleFocus(element);
   });
 }
 
@@ -444,7 +450,7 @@ const calendar = new Calendar(calendarElement, {
       info.event.start !== null &&
       info.event.end !== null
     ) {
-      registerEditableClock(info.event.id, info.event.start, info.event.end, info.el);
+      registerEditableSegment(info.event, info.el);
     } else {
       // CalDAV events and read-only Org events stay in the plain Tab order.
       info.el.tabIndex = 0;
@@ -463,7 +469,7 @@ const calendar = new Calendar(calendarElement, {
       if (event.target !== info.el || !isEditableClock(info.event)) {
         return;
       }
-      clockFocus.handleNavigationKey(event, info.event.id);
+      clockFocus.handleNavigationKey(event, info.el);
     });
     info.el.addEventListener("dblclick", (event: MouseEvent) => {
       event.preventDefault();
@@ -472,7 +478,7 @@ const calendar = new Calendar(calendarElement, {
   },
   eventWillUnmount: (info: EventMountArg) => {
     if (isEditableClock(info.event)) {
-      clockFocus.unregister(info.event.id);
+      clockFocus.unregister(info.el);
     }
   },
   eventDrop: (info: EventDropArg) => {

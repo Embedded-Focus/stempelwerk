@@ -28,6 +28,7 @@ import {
 import { openCalDAVDialog } from "./caldav-dialog";
 import {
   openEntryDialog,
+  isTypingTarget,
   type EntryDialogValues
 } from "./clock-dialog";
 import { mountDebugPanel } from "./debug-panel";
@@ -100,6 +101,50 @@ document.addEventListener("keydown", (event: KeyboardEvent) => {
   // the cancel flag makes us revert instead of saving.
   document.dispatchEvent(new MouseEvent("mouseup"));
 });
+
+const isDialogOpen = (): boolean => document.querySelector("dialog[open]") !== null;
+
+// View navigation works only outside inputs and dialogs. Without that guard,
+// typing a letter in the title field or the heading search would move the view.
+document.addEventListener("keydown", (event: KeyboardEvent) => {
+  if (event.altKey || event.ctrlKey || event.metaKey) {
+    return;
+  }
+  if (dragActive || isDialogOpen() || isTypingTarget(document.activeElement)) {
+    return;
+  }
+  switch (event.key) {
+    case "t":
+      calendar.today();
+      break;
+    case "n":
+      calendar.next();
+      break;
+    case "p":
+      calendar.prev();
+      break;
+    case "d":
+      calendar.changeView("timeGridDay");
+      break;
+    case "w":
+      calendar.changeView("timeGridWeek");
+      break;
+  }
+});
+
+/** Names the navigation shortcut on the toolbar buttons that FullCalendar renders. */
+function applyToolbarButtonTitles(): void {
+  const titles: [string, string][] = [
+    [".fc-prev-button", "Previous period (p)"],
+    [".fc-next-button", "Next period (n)"],
+    [".fc-today-button", "Today (t)"],
+    [".fc-timeGridDay-button", "Day view (d)"],
+    [".fc-timeGridWeek-button", "Week view (w)"]
+  ];
+  for (const [selector, title] of titles) {
+    document.querySelector<HTMLButtonElement>(selector)?.setAttribute("title", title);
+  }
+}
 
 const handleClockChange = async (info: EventDropArg | EventResizeDoneArg): Promise<void> => {
   const { event } = info;
@@ -312,6 +357,7 @@ const calendar = new Calendar(calendarElement, {
   },
   datesSet: () => {
     updateStats();
+    applyToolbarButtonTitles();
   }
 });
 
@@ -610,6 +656,7 @@ function updateStats(): void {
 }
 
 calendar.render();
+applyToolbarButtonTitles();
 
 reloadButton.addEventListener("click", () => {
   refreshCalDAVNext = true;

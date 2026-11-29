@@ -49,7 +49,7 @@ function fromLocalInputValue(value: string): Date | null {
 }
 
 /** True when the element swallows normal typing, for example a text input. */
-function isTypingTarget(element: Element | null): boolean {
+export function isTypingTarget(element: Element | null): boolean {
   return (
     element !== null &&
     (element instanceof HTMLInputElement ||

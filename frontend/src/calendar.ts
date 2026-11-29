@@ -45,6 +45,9 @@ const eventTimeFormatter = new Intl.DateTimeFormat(undefined, {
   minute: "2-digit"
 });
 
+/** One slot of the calendar grid; keyboard moves and resizes step by this amount. */
+const SLOT_MS = 15 * 60 * 1000;
+
 /** Accessible name for an event element, for example "Lunch, Tue 12:00 to Tue 13:00". */
 function eventAccessibleLabel(event: EventApi): string {
   const title = event.title !== "" ? event.title : "Untitled entry";
@@ -146,26 +149,26 @@ function applyToolbarButtonTitles(): void {
   }
 }
 
-const handleClockChange = async (info: EventDropArg | EventResizeDoneArg): Promise<void> => {
-  const { event } = info;
+const handleClockChange = async (change: ClockTimeChange): Promise<void> => {
+  const { event, start, end, revert } = change;
 
   if (event.extendedProps.sourceKind !== "org") {
-    info.revert();
+    revert();
     statusLine.textContent = "Calendar events cannot be changed";
     return;
   }
 
   if (dragCancelRequested) {
     dragCancelRequested = false;
-    info.revert();
+    revert();
     statusLine.textContent = "Change cancelled";
     return;
   }
 
   const revision = event.extendedProps.revision;
 
-  if (!event.start || !event.end || typeof revision !== "string") {
-    info.revert();
+  if (typeof revision !== "string") {
+    revert();
     statusLine.textContent = "Could not update clock";
     return;
   }
@@ -173,15 +176,15 @@ const handleClockChange = async (info: EventDropArg | EventResizeDoneArg): Promi
   try {
     await updateClock({
       id: event.id,
-      start: event.start.toISOString(),
-      end: event.end.toISOString(),
+      start: start.toISOString(),
+      end: end.toISOString(),
       expectedRevision: revision
     });
     statusLine.textContent = "Clock updated";
     calendar.refetchEvents();
   } catch (error: unknown) {
     console.error(error);
-    info.revert();
+    revert();
     if (error instanceof ClockUpdateError && error.status === 409) {
       statusLine.textContent = "Org file changed on disk - reloading calendar";
       calendar.refetchEvents();
@@ -190,6 +193,14 @@ const handleClockChange = async (info: EventDropArg | EventResizeDoneArg): Promi
     }
   }
 };
+
+interface ClockTimeChange {
+  event: EventApi;
+  start: Date;
+  end: Date;
+  /** Restores the calendar view when the save fails. The keyboard path needs no restore. */
+  revert: () => void;
+}
 
 const statsPanel = createStatsPanel({ colorForFile });
 
@@ -325,6 +336,53 @@ const calendar = new Calendar(calendarElement, {
       if (event.key === "Enter" || event.key === " ") {
         event.preventDefault();
         handleEventOpen(info.event, info.el);
+        return;
+      }
+      if (!event.shiftKey || event.ctrlKey || event.metaKey || !event.key.startsWith("Arrow")) {
+        return;
+      }
+      const props = info.event.extendedProps as { sourceKind?: unknown; editable?: unknown };
+      if (props.sourceKind !== "org" || props.editable === false) {
+        return;
+      }
+      if (info.event.start === null || info.event.end === null) {
+        return;
+      }
+      const delta =
+        event.key === "ArrowLeft" || event.key === "ArrowUp"
+          ? -SLOT_MS
+          : event.key === "ArrowRight" || event.key === "ArrowDown"
+            ? SLOT_MS
+            : 0;
+      if (delta === 0) {
+        return;
+      }
+      event.preventDefault();
+      const start = info.event.start;
+      const end = info.event.end;
+      if (event.altKey) {
+        // Resize: only the end moves, so the entry becomes longer or shorter.
+        if (end.getTime() + delta <= start.getTime()) {
+          return;
+        }
+        void handleClockChange({
+          event: info.event,
+          start,
+          end: new Date(end.getTime() + delta),
+          revert: () => {}
+        });
+      } else {
+        // Move: start and end shift by the same amount, so the duration stays.
+        // The event is not moved on screen first; the refetch after a
+        // successful save shows the new time. A second press before the
+        // refetch therefore computes from the same base and saves the same
+        // target again, which is harmless.
+        void handleClockChange({
+          event: info.event,
+          start: new Date(start.getTime() + delta),
+          end: new Date(end.getTime() + delta),
+          revert: () => {}
+        });
       }
     });
     info.el.addEventListener("dblclick", (event: MouseEvent) => {
@@ -333,10 +391,28 @@ const calendar = new Calendar(calendarElement, {
     });
   },
   eventDrop: (info: EventDropArg) => {
-    void handleClockChange(info);
+    if (info.event.start === null || info.event.end === null) {
+      info.revert();
+      return;
+    }
+    void handleClockChange({
+      event: info.event,
+      start: info.event.start,
+      end: info.event.end,
+      revert: () => info.revert()
+    });
   },
   eventResize: (info: EventResizeDoneArg) => {
-    void handleClockChange(info);
+    if (info.event.start === null || info.event.end === null) {
+      info.revert();
+      return;
+    }
+    void handleClockChange({
+      event: info.event,
+      start: info.event.start,
+      end: info.event.end,
+      revert: () => info.revert()
+    });
   },
   eventDragStart: () => {
     dragActive = true;

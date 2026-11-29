@@ -17,6 +17,24 @@ interface HeadingNode {
   details: HTMLDetailsElement | null;
 }
 
+/**
+ * True when the node can take the keyboard focus. A node is out of the tab
+ * order when it is disabled, hidden by the search, or inside a closed group.
+ */
+function isFocusable(node: HeadingNode): boolean {
+  if (node.button.disabled || node.item.hidden) {
+    return false;
+  }
+  let element: HTMLElement | null = node.item.parentElement;
+  while (element !== null) {
+    if (element.hidden || (element instanceof HTMLDetailsElement && !element.open)) {
+      return false;
+    }
+    element = element.parentElement;
+  }
+  return true;
+}
+
 /** Build the tree and return its root element. */
 export function createHeadingTree(options: HeadingTreeOptions): HTMLElement {
   const root = document.createElement("div");
@@ -128,8 +146,83 @@ export function createHeadingTree(options: HeadingTreeOptions): HTMLElement {
   applyInitialOpenState(files, nodes, options);
   restoreOrApplySearch(search, list, empty, files, nodes, options);
 
+  // Roving tabindex: exactly one node button stays in the tab order, and the
+  // arrow keys move the focus between the visible nodes.
+  const updateRovingTabindex = (): void => {
+    const focusable = nodes.filter(isFocusable);
+    for (const node of nodes) {
+      node.button.tabIndex = -1;
+    }
+    const focusedNode = nodes.find((node) => node.button === document.activeElement);
+    if (focusedNode !== undefined && focusable.includes(focusedNode)) {
+      focusedNode.button.tabIndex = 0;
+      return;
+    }
+    const current = focusable.find((node) => node.heading.id === options.currentHeadingId);
+    const target = current ?? focusable[0];
+    if (target !== undefined) {
+      target.button.tabIndex = 0;
+    }
+  };
+
+  updateRovingTabindex();
+
+  // Tree navigation follows the ARIA tree pattern. ArrowRight and ArrowLeft
+  // open and close a node with children; on a leaf or a closed group,
+  // ArrowLeft moves to the parent.
+  for (const node of nodes) {
+    node.button.addEventListener("keydown", (event: KeyboardEvent) => {
+      if (!event.key.startsWith("Arrow") && event.key !== "Home" && event.key !== "End") {
+        return;
+      }
+      const focusable = nodes.filter(isFocusable);
+      const index = focusable.indexOf(node);
+      const move = (target: HeadingNode | undefined): void => {
+        if (target === undefined) {
+          return;
+        }
+        event.preventDefault();
+        node.button.tabIndex = -1;
+        target.button.tabIndex = 0;
+        target.button.focus();
+      };
+      switch (event.key) {
+        case "ArrowDown":
+          move(focusable[index + 1]);
+          break;
+        case "ArrowUp":
+          move(focusable[index - 1]);
+          break;
+        case "Home":
+          move(focusable[0]);
+          break;
+        case "End":
+          move(focusable[focusable.length - 1]);
+          break;
+        case "ArrowRight":
+          if (node.details !== null && !node.details.open) {
+            event.preventDefault();
+            node.details.open = true;
+          } else {
+            move(focusable[index + 1]);
+          }
+          break;
+        case "ArrowLeft": {
+          if (node.details !== null && node.details.open) {
+            event.preventDefault();
+            node.details.open = false;
+            break;
+          }
+          move(findParent(focusable, node));
+          break;
+        }
+      }
+    });
+  }
+
   search.addEventListener("input", () => {
     applySearch(search, list, empty, files, nodes, options);
+    updateRovingTabindex();
   });
   search.addEventListener("keydown", (event: KeyboardEvent) => {
     if (event.key === "Enter") {

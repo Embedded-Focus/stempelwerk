@@ -46,6 +46,19 @@ function fromLocalInputValue(value: string): Date | null {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
+/** True when the element swallows normal typing, for example a text input. */
+function isTypingTarget(element: Element | null): boolean {
+  if (element === null) {
+    return false;
+  }
+  return (
+    element instanceof HTMLInputElement ||
+    element instanceof HTMLTextAreaElement ||
+    element instanceof HTMLSelectElement ||
+    (element instanceof HTMLElement && element.isContentEditable)
+  );
+}
+
 /** Truncate a Date to the whole minute. */
 function toWholeMinute(date: Date): Date {
   return new Date(Math.floor(date.getTime() / 60000) * 60000);
@@ -90,20 +103,28 @@ export function openEntryDialog(options: EntryDialogOptions): void {
   renameButton.className = "clock-dialog-button";
   renameButton.textContent = "Rename…";
   renameButton.setAttribute("aria-pressed", "false");
+  renameButton.title = "Alt+R";
+  renameButton.setAttribute("aria-keyshortcuts", "Alt+R");
   const reassignButton = document.createElement("button");
   reassignButton.type = "button";
   reassignButton.className = "clock-dialog-button";
   reassignButton.textContent = "Change heading…";
   reassignButton.setAttribute("aria-pressed", "false");
+  reassignButton.title = "Alt+H";
+  reassignButton.setAttribute("aria-keyshortcuts", "Alt+H");
   const splitButton = document.createElement("button");
   splitButton.type = "button";
   splitButton.className = "clock-dialog-button";
   splitButton.textContent = "Split…";
   splitButton.setAttribute("aria-pressed", "false");
+  splitButton.title = "Alt+S";
+  splitButton.setAttribute("aria-keyshortcuts", "Alt+S");
   const appendButton = document.createElement("button");
   appendButton.type = "button";
   appendButton.className = "clock-dialog-button";
   appendButton.textContent = "Append 30 min";
+  appendButton.title = "Alt+A";
+  appendButton.setAttribute("aria-keyshortcuts", "Alt+A");
   actions.append(renameButton, reassignButton, splitButton, appendButton);
 
   const renamePanel = document.createElement("div");
@@ -133,7 +154,7 @@ export function openEntryDialog(options: EntryDialogOptions): void {
   const reassignNote = document.createElement("p");
   reassignNote.className = "clock-dialog-note";
   reassignNote.textContent =
-    "Moves only this entry to the selected heading. No heading is renamed.";
+    "Moves only this entry to the selected heading. No heading is renamed. Press / to search the headings.";
   reassignPanel.append(targetText, treeContainer, reassignNote);
 
   const splitPanel = document.createElement("div");
@@ -214,6 +235,11 @@ export function openEntryDialog(options: EntryDialogOptions): void {
   note.className = "clock-dialog-note";
   note.textContent = "Changing start or end changes only this entry.";
 
+  const keyboardHint = document.createElement("p");
+  keyboardHint.className = "clock-dialog-note";
+  keyboardHint.textContent =
+    "Keyboard: Alt+R rename, Alt+H change heading, Alt+S split, Alt+A append, Ctrl+Enter save.";
+
   const errorArea = document.createElement("p");
   errorArea.className = "clock-dialog-error";
   errorArea.setAttribute("role", "alert");
@@ -230,7 +256,19 @@ export function openEntryDialog(options: EntryDialogOptions): void {
   saveButton.textContent = "Save";
   buttonRow.append(cancelButton, saveButton);
 
-  form.append(titleText, actions, renamePanel, reassignPanel, splitPanel, times, duration, note, errorArea, buttonRow);
+  form.append(
+    titleText,
+    actions,
+    renamePanel,
+    reassignPanel,
+    splitPanel,
+    times,
+    duration,
+    note,
+    keyboardHint,
+    errorArea,
+    buttonRow
+  );
   dialog.append(heading, source, form);
   document.body.append(dialog);
 
@@ -249,38 +287,68 @@ export function openEntryDialog(options: EntryDialogOptions): void {
     appendButton.disabled = mode !== "none" || !options.timesEditable;
   };
 
-  renameButton.addEventListener("click", () => {
+  /** Leaves rename mode and restores the original title in the input. */
+  const exitRename = (): void => {
+    setMode("none");
+    input.value = options.title;
+  };
+
+  /** Leaves reassign mode and forgets the selected heading. */
+  const exitReassign = (): void => {
+    setMode("none");
+    targetHeadingId = null;
+    targetText.textContent = "New heading: (none selected)";
+  };
+
+  /** Leaves split mode and restores the saved time inputs. */
+  const exitSplit = (): void => {
+    setMode("none");
+    leaveSplitMode();
+  };
+
+  const toggleRename = (): void => {
     if (mode === "rename") {
-      setMode("none");
-      input.value = options.title;
+      exitRename();
+      return;
+    }
+    if (renameButton.disabled) {
       return;
     }
     setMode("rename");
     input.focus();
     input.select();
-  });
+  };
 
-  reassignButton.addEventListener("click", () => {
+  const toggleReassign = (): void => {
     if (mode === "reassign") {
-      setMode("none");
-      targetHeadingId = null;
-      targetText.textContent = "New heading: (none selected)";
+      exitReassign();
+      return;
+    }
+    if (reassignButton.disabled) {
       return;
     }
     setMode("reassign");
     void loadTree();
-  });
+  };
 
-  splitButton.addEventListener("click", () => {
+  const toggleSplit = (): void => {
     if (mode === "split") {
-      setMode("none");
-      leaveSplitMode();
+      exitSplit();
+      return;
+    }
+    if (splitButton.disabled) {
       return;
     }
     setMode("split");
     enterSplitMode();
     splitInput.focus();
-  });
+  };
+
+  renameButton.addEventListener("click", toggleRename);
+
+  reassignButton.addEventListener("click", toggleReassign);
+
+  splitButton.addEventListener("click", toggleSplit);
 
   appendButton.addEventListener("click", () => {
     void handleAppend();
@@ -350,6 +418,63 @@ export function openEntryDialog(options: EntryDialogOptions): void {
 
   dialog.addEventListener("close", () => {
     dialog.remove();
+  });
+
+  // The browser fires cancel when the user presses Escape. The first press
+  // leaves the active mode, the second press closes the dialog.
+  dialog.addEventListener("cancel", (event: Event) => {
+    if (mode === "none") {
+      return;
+    }
+    event.preventDefault();
+    if (mode === "rename") {
+      exitRename();
+    } else if (mode === "reassign") {
+      exitReassign();
+    } else {
+      exitSplit();
+    }
+  });
+
+  dialog.addEventListener("keydown", (event: KeyboardEvent) => {
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key === "Enter") {
+      event.preventDefault();
+      if (!saveButton.disabled) {
+        form.requestSubmit();
+      }
+      return;
+    }
+    if (event.key === "/" && mode === "reassign" && !isTypingTarget(document.activeElement)) {
+      event.preventDefault();
+      const search = treeContainer.querySelector<HTMLInputElement>(".heading-tree-search");
+      search?.focus();
+      return;
+    }
+    if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+      return;
+    }
+    // Match the physical key, so the shortcuts also work on layouts where
+    // Alt produces a special character, for example on macOS.
+    switch (event.code) {
+      case "KeyR":
+        event.preventDefault();
+        toggleRename();
+        break;
+      case "KeyH":
+        event.preventDefault();
+        toggleReassign();
+        break;
+      case "KeyS":
+        event.preventDefault();
+        toggleSplit();
+        break;
+      case "KeyA":
+        if (!appendButton.disabled) {
+          event.preventDefault();
+          void handleAppend();
+        }
+        break;
+    }
   });
 
   const updateDuration = (): void => {

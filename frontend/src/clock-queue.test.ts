@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ClockTimeQueue, SLOT_MS, type ClockSaveRequest } from "./clock-queue";
 import type { ClockEntry } from "./api";
@@ -168,6 +168,102 @@ describe("ClockTimeQueue", () => {
     expect(mock.requests[0].start.getTime()).toBe(base().start.getTime() + SLOT_MS);
     expect(mock.requests[1].start.getTime()).toBe(base().start.getTime() + 2 * SLOT_MS);
     expect(mock.requests[1].end.getTime()).toBe(base().end.getTime() + 2 * SLOT_MS);
+  });
+
+  it("keeps a snapshot when the fetch began while the save was still pending", async () => {
+    // A save whose completion is under the test's control.
+    let releaseSave: (entry: ClockEntry) => void = () => {};
+    const deferred = new Promise<ClockEntry>((resolve) => {
+      releaseSave = resolve;
+    });
+    mock.respondWith(entry("r1"));
+    const deferredSave = vi
+      .fn()
+      .mockImplementationOnce((request: ClockSaveRequest) => {
+        // Record the deferred call, which bypasses the plain mock.
+        mock.requests.push(request);
+        return deferred;
+      })
+      .mockImplementation(mock.save);
+    queue = new ClockTimeQueue({
+      save: deferredSave,
+      onDrained: () => {
+        drained += 1;
+      },
+      onError: (error) => {
+        errors.push(error);
+      }
+    });
+
+    queue.command("e1", "move", base(), SLOT_MS);
+    // The fetch begins while the save is still pending and reads the old file.
+    const token = queue.beginFetch();
+    releaseSave(entry("r1"));
+    await drain();
+    expect(drained).toBe(1);
+
+    // The fetch completes after the drain. It began before the save
+    // completed, so its data predates the save however the timings overlap.
+    queue.acknowledgeFetch(token);
+
+    // The snapshot must survive, and the next command must chain from it.
+    queue.command("e1", "move", base(), SLOT_MS);
+    await drain();
+    expect(mock.requests).toHaveLength(2);
+    expect(mock.requests[1].start.getTime()).toBe(base().start.getTime() + 2 * SLOT_MS);
+    expect(mock.requests[1].expectedRevision).toBe("r1");
+  });
+
+  it("keeps a snapshot when the fetch began between two serialized saves", async () => {
+    let releaseFirst: (entry: ClockEntry) => void = () => {};
+    const first = new Promise<ClockEntry>((resolve) => {
+      releaseFirst = resolve;
+    });
+    let releaseSecond: (entry: ClockEntry) => void = () => {};
+    const second = new Promise<ClockEntry>((resolve) => {
+      releaseSecond = resolve;
+    });
+    mock.respondWith(entry("r1"));
+    const deferredSave = vi
+      .fn()
+      .mockImplementationOnce((request: ClockSaveRequest) => {
+        mock.requests.push(request);
+        return first;
+      })
+      .mockImplementationOnce((request: ClockSaveRequest) => {
+        mock.requests.push(request);
+        return second;
+      })
+      .mockImplementation(mock.save);
+    queue = new ClockTimeQueue({
+      save: deferredSave,
+      onDrained: () => {
+        drained += 1;
+      },
+      onError: (error) => {
+        errors.push(error);
+      }
+    });
+
+    queue.command("e1", "move", base(), SLOT_MS);
+    queue.command("e1", "move", base(), SLOT_MS);
+    // The first save completes; the second is still pending.
+    releaseFirst(entry("r1"));
+    await drain();
+    // The fetch begins here, after the first save but before the second.
+    const token = queue.beginFetch();
+    // The second save completes while the fetch is running.
+    releaseSecond(entry("r1"));
+    await drain();
+    queue.acknowledgeFetch(token);
+
+    // The second save's snapshot must survive because the fetch began
+    // before that save completed and cannot contain it.
+    queue.command("e1", "move", base(), SLOT_MS);
+    await drain();
+    expect(mock.requests).toHaveLength(3);
+    expect(mock.requests[2].start.getTime()).toBe(base().start.getTime() + 3 * SLOT_MS);
+    expect(mock.requests[2].expectedRevision).toBe("r1");
   });
 
   it("clears a snapshot when a later fetch returns a newer unequal revision", async () => {

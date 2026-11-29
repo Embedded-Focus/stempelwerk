@@ -37,10 +37,13 @@ interface QueueState {
   /** Commands accepted but not finished yet. */
   pending: number;
   /**
-   * Creation order. A fetch acknowledges every snapshot created before the
-   * fetch began, because the fetched file state includes those saves or
-   * supersedes them. Revisions themselves are file-wide hashes and cannot
-   * be ordered, so ordering comes from this counter instead.
+   * Creation order of the latest successful save. A fetch acknowledges every
+   * snapshot whose latest save completed before the fetch began, because the
+   * fetched file state includes those saves or supersedes them. The counter
+   * advances at save completion, not at command creation, so a fetch that
+   * starts while a save is still running cannot clear that save's snapshot.
+   * Revisions themselves are file-wide hashes and cannot be ordered, so
+   * ordering comes from this counter instead.
    */
   generation: number;
 }
@@ -59,7 +62,7 @@ interface QueueState {
  * data, so a command in that window builds on the snapshot instead of the
  * stale event. The calendar integration marks each fetch with beginFetch and
  * closes it with acknowledgeFetch. A snapshot is cleared when a fetch that
- * began after the snapshot was created completes, because the fetched file
+ * began after the snapshot's latest save completed, because the fetched file
  * state includes that save or supersedes it. A fetch that began before the
  * save leaves the snapshot in place, so an older overlapping fetch cannot
  * discard a newer snapshot. Revisions are not compared, because they are
@@ -137,13 +140,14 @@ export class ClockTimeQueue {
   }
 
   /**
-   * Ends a fetch begun with beginFetch. Clears drained snapshots that
-   * existed before the fetch began: the fetched file state includes their
-   * saves or supersedes them, so the event data the calendar installs is at
-   * least as new. Snapshots created while the fetch was running stay, because
-   * the fetch may not include them. Pass null when the fetch produced no
-   * clock data; nothing is cleared then. Pending queues stay untouched, so a
-   * refresh never discards commands that are still queued.
+   * Ends a fetch begun with beginFetch. Clears drained snapshots whose
+   * latest save completed before the fetch began: the fetched file state
+   * includes those saves or supersedes them, so the event data the calendar
+   * installs is at least as new. Snapshots whose latest save completed while
+   * the fetch was running stay, because the fetch may not include them. Pass
+   * null when the fetch produced no clock data; nothing is cleared then.
+   * Pending queues stay untouched, so a refresh never discards commands that
+   * are still queued.
    */
   acknowledgeFetch(token: number | null): void {
     if (token === null) {
@@ -205,6 +209,10 @@ export class ClockTimeQueue {
           expectedRevision: state.revision
         });
         state.revision = entry.revision;
+        // The save has completed, so file state from now on includes it.
+        // Advance the generation here, not at command creation, or a fetch
+        // that started while this save was pending would clear it.
+        state.generation = ++this.generation;
         state.pending -= 1;
         if (state.pending === 0) {
           // The queue drained. Keep the saved times and revision as the base

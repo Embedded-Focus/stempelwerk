@@ -435,4 +435,108 @@ describe("ClockFocusController", () => {
 
     expect(document.activeElement).toBe(b.element);
   });
+
+  it("restores the active clock and its focus after a refresh", () => {
+    const controller = testController();
+    const a = mounted("a", 0, 10, 11);
+    const b = mounted("b", 0, 12, 13);
+    controller.register(a);
+    controller.register(b);
+    b.element.focus();
+    controller.handleFocus("b");
+
+    // The unmount hook fires while the element is still attached, then
+    // FullCalendar removes it and the browser drops focus to the body.
+    controller.unregister("b");
+    b.element.remove();
+    expect(document.activeElement).toBe(document.body);
+
+    const replacement = mounted("b", 0, 12, 13);
+    controller.register(replacement);
+
+    expect(document.activeElement).toBe(replacement.element);
+    expect(replacement.element.tabIndex).toBe(0);
+    expect(a.element.tabIndex).toBe(-1);
+  });
+
+  it("keeps exactly one clock in the tab sequence after a refresh", () => {
+    const controller = testController();
+    const a = mounted("a", 0, 10, 11);
+    const b = mounted("b", 0, 12, 13);
+    controller.register(a);
+    controller.register(b);
+    a.element.focus();
+    controller.handleFocus("a");
+
+    for (const clock of [a, b]) {
+      controller.unregister(clock.id);
+      clock.element.remove();
+    }
+    const replacementA = mounted("a", 0, 10, 11);
+    const replacementB = mounted("b", 0, 12, 13);
+    controller.register(replacementB);
+    controller.register(replacementA);
+
+    const tabStops = [replacementA.element, replacementB.element].filter(
+      (element) => element.tabIndex === 0
+    );
+    expect(tabStops).toEqual([replacementA.element]);
+    expect(document.activeElement).toBe(replacementA.element);
+  });
+
+  it("does not steal focus from another control after a refresh", () => {
+    const controller = testController();
+    const a = mounted("a", 0, 10, 11);
+    controller.register(a);
+    a.element.focus();
+    controller.handleFocus("a");
+
+    controller.unregister("a");
+    a.element.remove();
+
+    const button = document.createElement("button");
+    document.body.append(button);
+    button.focus();
+
+    const replacement = mounted("a", 0, 10, 11);
+    controller.register(replacement);
+
+    expect(document.activeElement).toBe(button);
+    expect(replacement.element.tabIndex).toBe(0);
+  });
+
+  it("picks a valid new tab stop when the active clock disappears", () => {
+    const controller = testController();
+    const a = mounted("a", 0, 10, 11);
+    const b = mounted("b", 0, 12, 13);
+    controller.register(a);
+    controller.register(b);
+    b.element.focus();
+    controller.handleFocus("b");
+
+    // The clock is deleted, so it never mounts again.
+    controller.unregister("b");
+    b.element.remove();
+    const c = mounted("c", 0, 14, 15);
+    controller.register(c);
+
+    expect(controller.activeClockId).toBe("a");
+    expect(a.element.tabIndex).toBe(0);
+    expect(c.element.tabIndex).toBe(-1);
+  });
+
+  it("leaves no stale registry entry after a refresh with no editable clocks", () => {
+    const controller = testController();
+    const a = mounted("a", 0, 10, 11);
+    controller.register(a);
+    controller.unregister("a");
+    a.element.remove();
+
+    expect(controller.activeClockId).toBeNull();
+
+    const b = mounted("b", 0, 12, 13);
+    controller.register(b);
+    expect(controller.activeClockId).toBe("b");
+    expect(b.element.tabIndex).toBe(0);
+  });
 });

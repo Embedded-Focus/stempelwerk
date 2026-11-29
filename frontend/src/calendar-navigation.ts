@@ -198,6 +198,11 @@ export class ClockFocusController {
   /** ID of the clock with tabIndex 0, or null while no clock is registered. */
   private activeId: string | null = null;
   /**
+   * ID of the clock whose element held DOM focus when it unmounted and that
+   * has not mounted again. Null when no clock waits for focus restoration.
+   */
+  private pendingRestoreId: string | null = null;
+  /**
    * True once navigation or a focus change picked the tab stop on purpose.
    * While false, the tab stop keeps following the first clock in time order,
    * so the entry point is stable no matter in which order events mount.
@@ -212,6 +217,19 @@ export class ClockFocusController {
   /** Adds a mounted clock and repairs the tab stop. Call from the event mount hook. */
   register(clock: MountedClock): void {
     this.clocks.set(clock.id, clock);
+    if (this.pendingRestoreId === clock.id) {
+      // A refresh removed the focused element, and this clock is its
+      // replacement. It takes back the tab stop and the DOM focus, but only
+      // while no other control took focus in between.
+      this.pendingRestoreId = null;
+      this.interacted = true;
+      this.activate(clock.id);
+      const owner = document.activeElement;
+      if (owner === null || owner === document.body) {
+        clock.element.focus();
+      }
+      return;
+    }
     const activeValid = this.activeId !== null && this.clocks.has(this.activeId);
     if (activeValid && this.interacted) {
       clock.element.tabIndex = -1;
@@ -231,6 +249,12 @@ export class ClockFocusController {
     if (clock === undefined) {
       return;
     }
+    // The unmount hook runs before FullCalendar detaches the element, so the
+    // element still holds the focus here. Remember the clock, because its
+    // replacement may arrive within the same refresh.
+    if (clock.element.contains(document.activeElement)) {
+      this.pendingRestoreId = id;
+    }
     this.clocks.delete(id);
     if (this.activeId === id) {
       this.activeId = null;
@@ -240,6 +264,11 @@ export class ClockFocusController {
         this.activate(next.id);
       }
     }
+  }
+
+  /** ID of the clock that currently owns the tab stop, or null when none does. */
+  get activeClockId(): string | null {
+    return this.activeId;
   }
 
   /** Makes the focused clock the active tab stop. Call from the focus event of a clock element. */

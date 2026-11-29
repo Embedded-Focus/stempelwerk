@@ -170,31 +170,37 @@ describe("ClockTimeQueue", () => {
     expect(mock.requests[1].end.getTime()).toBe(base().end.getTime() + 2 * SLOT_MS);
   });
 
-  it("clears a retained snapshot when a fetch confirms its saved revision", async () => {
+  it("clears a snapshot when a later fetch returns a newer unequal revision", async () => {
     mock.respondWith(entry("r1"));
     queue.command("e1", "move", base(), SLOT_MS);
     await drain();
     expect(drained).toBe(1);
 
-    // A fetch that ran after the save returns the saved revision.
-    queue.acknowledgeFetched(new Map([["e1", "r1"]]));
+    // Another client changed the Org file. A fetch begun after the save
+    // returns revision r2, a file-wide hash that neither equals nor orders
+    // r1. The fetch still includes the save, so the snapshot must go.
+    const token = queue.beginFetch();
+    queue.acknowledgeFetch(token);
 
-    // The event data is authoritative now, so a new command starts from the
-    // base the caller passes.
-    queue.command("e1", "move", base(), SLOT_MS);
+    // FullCalendar now holds r2 data, so a new command chains from the base
+    // the caller passes instead of the retained snapshot.
+    queue.command("e1", "move", { ...base(), revision: "r2" }, SLOT_MS);
     await drain();
     expect(mock.requests).toHaveLength(2);
     expect(mock.requests[1].start.getTime()).toBe(base().start.getTime() + SLOT_MS);
-    expect(mock.requests[1].expectedRevision).toBe("r0");
+    expect(mock.requests[1].expectedRevision).toBe("r2");
   });
 
-  it("keeps a snapshot when an overlapping fetch returns an older revision", async () => {
+  it("keeps a snapshot when the fetch began before the save completed", async () => {
+    // Fetch A begins while the event is still at its old state.
+    const token = queue.beginFetch();
     mock.respondWith(entry("r1"));
     queue.command("e1", "move", base(), SLOT_MS);
     await drain();
 
-    // Fetch A started before the save and returns the old revision r0.
-    queue.acknowledgeFetched(new Map([["e1", "r0"]]));
+    // Fetch A completes. Its data predates the save, whatever revision it
+    // carries.
+    queue.acknowledgeFetch(token);
 
     // A command after that stale fetch must still chain from the snapshot.
     queue.command("e1", "move", base(), SLOT_MS);
@@ -203,24 +209,12 @@ describe("ClockTimeQueue", () => {
     expect(mock.requests[1].start.getTime()).toBe(base().start.getTime() + 2 * SLOT_MS);
     expect(mock.requests[1].expectedRevision).toBe("r1");
 
-    // The next fetch after the save confirms r1 and clears the snapshot.
-    queue.acknowledgeFetched(new Map([["e1", "r1"]]));
+    // The next fetch began after the save and clears the snapshot.
+    queue.acknowledgeFetch(queue.beginFetch());
     queue.command("e1", "move", base(), SLOT_MS);
     await drain();
     expect(mock.requests).toHaveLength(3);
     expect(mock.requests[2].start.getTime()).toBe(base().start.getTime() + SLOT_MS);
-  });
-
-  it("clears a snapshot whose event the fetched data no longer contains", async () => {
-    mock.respondWith(entry("r1"));
-    queue.command("e1", "move", base(), SLOT_MS);
-    await drain();
-
-    queue.acknowledgeFetched(new Map());
-
-    queue.command("e1", "move", base(), SLOT_MS);
-    await drain();
-    expect(mock.requests[1].expectedRevision).toBe("r0");
   });
 
   it("clears nothing when the fetch produced no clock data", async () => {
@@ -228,7 +222,7 @@ describe("ClockTimeQueue", () => {
     queue.command("e1", "move", base(), SLOT_MS);
     await drain();
 
-    queue.acknowledgeFetched(null);
+    queue.acknowledgeFetch(null);
 
     queue.command("e1", "move", base(), SLOT_MS);
     await drain();
@@ -236,20 +230,28 @@ describe("ClockTimeQueue", () => {
     expect(mock.requests[1].expectedRevision).toBe("r1");
   });
 
-  it("keeps pending queues when the calendar acknowledges", async () => {
+  it("keeps a pending queue when a fetch completes and clears it on a later fetch", async () => {
     mock.respondWith(entry("r1"));
     queue.command("e1", "move", base(), SLOT_MS);
-    // A second command is queued while the first request is still running.
+    // The fetch begins while the first request is still running.
+    const token = queue.beginFetch();
+    // A second command is queued behind the first.
     queue.command("e1", "move", base(), SLOT_MS);
-    // The acknowledgement arrives while both commands are still pending.
-    queue.acknowledgeFetched(new Map([["e1", "r0"]]));
+    // The fetch completes while the second command is still pending.
+    queue.acknowledgeFetch(token);
     await drain();
     await drain();
 
-    // Both queued commands ran and chained revisions; the acknowledgement
-    // removed nothing that was still pending at the time.
+    // Both queued commands ran and chained revisions.
     expect(mock.requests).toHaveLength(2);
     expect(mock.requests[1].expectedRevision).toBe("r1");
+
+    // A fetch that begins after the drain clears the drained snapshot.
+    queue.acknowledgeFetch(queue.beginFetch());
+    queue.command("e1", "move", { ...base(), revision: "r1" }, SLOT_MS);
+    await drain();
+    expect(mock.requests[2].expectedRevision).toBe("r1");
+    expect(mock.requests[2].start.getTime()).toBe(base().start.getTime() + SLOT_MS);
   });
 
   it("adopts a drag result as the base for later keyboard commands", async () => {

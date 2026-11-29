@@ -267,6 +267,11 @@ const calendar = new Calendar(calendarElement, {
     const refresh = refreshCalDAVNext;
     refreshCalDAVNext = false;
 
+    // Mark the fetch start. The queue clears retained snapshots for saves
+    // that existed before this point once the fetch completes; saves made
+    // while the fetch was running stay retained.
+    const fetchToken = clockQueue.beginFetch();
+
     // Fetch both source kinds independently so one failure keeps the other's
     // events on the calendar. An empty Org selection resolves to no clocks;
     // calling the backend with no file_id would return every file's clocks.
@@ -358,15 +363,12 @@ const calendar = new Calendar(calendarElement, {
 
     const summary = `${clockInputs.length} clocks, ${caldavInputs.length} calendar events`;
     statusLine.textContent = warnings.length > 0 ? `${summary} - ${warnings.join("; ")}` : summary;
-    // Hand the fetched revisions to the queue. It clears a retained snapshot
-    // only when this fetch confirms its saved revision, so an overlapping
-    // fetch that started before the save cannot discard newer state. A failed
-    // Org fetch clears nothing.
-    clockQueue.acknowledgeFetched(
-      orgResult.status === "fulfilled"
-        ? new Map(orgResult.value.clocks.map((clock) => [clock.id, clock.revision]))
-        : null
-    );
+    // Close the fetch. A failed Org fetch clears nothing, because it says
+    // nothing about the clock state. A completed fetch clears every snapshot
+    // that existed before it began, no matter which revision the fetch
+    // returned: revisions are file-wide hashes, so only the fetch order
+    // decides whether the data includes a save.
+    clockQueue.acknowledgeFetch(orgResult.status === "fulfilled" ? fetchToken : null);
     return [...clockInputs, ...caldavInputs];
   },
   eventDidMount: (info: EventMountArg) => {

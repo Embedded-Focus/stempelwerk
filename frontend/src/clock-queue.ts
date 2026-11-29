@@ -36,6 +36,13 @@ interface QueueState {
   tail: Promise<void>;
   /** Commands accepted but not finished yet. */
   pending: number;
+  /**
+   * Creation order. A fetch acknowledges every snapshot created before the
+   * fetch began, because the fetched file state includes those saves or
+   * supersedes them. Revisions themselves are file-wide hashes and cannot
+   * be ordered, so ordering comes from this counter instead.
+   */
+  generation: number;
 }
 
 /**
@@ -50,13 +57,18 @@ interface QueueState {
  * A drained queue keeps its saved times and revision as a retained snapshot.
  * FullCalendar still shows the old event until its refresh installs fresh
  * data, so a command in that window builds on the snapshot instead of the
- * stale event. The calendar integration calls acknowledgeFetched with the
- * revisions of the fetched clock data. A snapshot is cleared only when the
- * fetched data confirms its saved revision, so an older overlapping fetch
- * cannot discard a newer snapshot.
+ * stale event. The calendar integration marks each fetch with beginFetch and
+ * closes it with acknowledgeFetch. A snapshot is cleared when a fetch that
+ * began after the snapshot was created completes, because the fetched file
+ * state includes that save or supersedes it. A fetch that began before the
+ * save leaves the snapshot in place, so an older overlapping fetch cannot
+ * discard a newer snapshot. Revisions are not compared, because they are
+ * file-wide hashes with no order.
  */
 export class ClockTimeQueue {
   private queues = new Map<string, QueueState>();
+  /** Counts snapshot creations; fetch tokens are snapshots of this counter. */
+  private generation = 0;
 
   constructor(private readonly callbacks: ClockQueueCallbacks) {}
 
@@ -73,7 +85,8 @@ export class ClockTimeQueue {
         end: base.end,
         revision: base.revision,
         tail: Promise.resolve(),
-        pending: 0
+        pending: 0,
+        generation: ++this.generation
       };
       this.queues.set(id, fresh);
       if (!this.apply(fresh, kind, deltaMs)) {
@@ -109,32 +122,35 @@ export class ClockTimeQueue {
       end: new Date(entry.end),
       revision: entry.revision,
       tail: Promise.resolve(),
-      pending: 0
+      pending: 0,
+      generation: ++this.generation
     });
   }
 
   /**
-   * Removes retained snapshots that the fetched clock data confirms.
-   *
-   * A snapshot is cleared only when the fetched revision equals the saved
-   * revision, which means the fetch read the state after the save, or when
-   * the fetched data no longer contains the event, which means the event is
-   * gone. A fetch that started before the save returns an older revision and
-   * leaves the snapshot in place, so a later command still chains from the
-   * saved state. Pending queues stay untouched, so a refresh never discards
-   * commands that are still queued. Pass null when the fetch produced no
-   * clock data at all; nothing is cleared then.
+   * Marks the start of a calendar fetch. The returned token captures the
+   * snapshots that exist now; acknowledgeFetch clears exactly those once the
+   * fetch completes.
    */
-  acknowledgeFetched(revisions: ReadonlyMap<string, string> | null): void {
-    if (revisions === null) {
+  beginFetch(): number {
+    return this.generation;
+  }
+
+  /**
+   * Ends a fetch begun with beginFetch. Clears drained snapshots that
+   * existed before the fetch began: the fetched file state includes their
+   * saves or supersedes them, so the event data the calendar installs is at
+   * least as new. Snapshots created while the fetch was running stay, because
+   * the fetch may not include them. Pass null when the fetch produced no
+   * clock data; nothing is cleared then. Pending queues stay untouched, so a
+   * refresh never discards commands that are still queued.
+   */
+  acknowledgeFetch(token: number | null): void {
+    if (token === null) {
       return;
     }
     for (const [id, state] of this.queues) {
-      if (state.pending > 0) {
-        continue;
-      }
-      const fetched = revisions.get(id);
-      if (fetched === undefined || fetched === state.revision) {
+      if (state.pending === 0 && state.generation <= token) {
         this.queues.delete(id);
       }
     }
@@ -193,7 +209,8 @@ export class ClockTimeQueue {
         if (state.pending === 0) {
           // The queue drained. Keep the saved times and revision as the base
           // for commands that arrive before the calendar refresh installs
-          // fresh event data; acknowledgeAll clears this state later.
+          // fresh event data; acknowledgeFetch clears this state once a
+          // fetch that began after the save completes.
           this.callbacks.onDrained();
         }
       } catch (error: unknown) {

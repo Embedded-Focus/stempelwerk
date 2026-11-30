@@ -515,6 +515,81 @@ describe("ClockFocusController", () => {
     expect(a.element.tabIndex).toBe(0);
   });
 
+  it("jumps to the active tab stop", () => {
+    const controller = testController();
+    const a = mounted("a", 0, 10, 11);
+    const b = mounted("b", 0, 12, 13);
+    controller.register(a);
+    controller.register(b);
+    b.element.focus();
+    controller.handleFocus(b.element);
+
+    const moved = controller.focusActiveClock();
+
+    expect(moved).toBe(true);
+    expect(document.activeElement).toBe(b.element);
+  });
+
+  it("jumps to the first chronological clock without prior interaction", () => {
+    const controller = testController();
+    const late = mounted("late", 1, 12, 13);
+    const early = mounted("early", 0, 9, 10);
+    controller.register(late);
+    controller.register(early);
+
+    const moved = controller.focusActiveClock();
+
+    expect(moved).toBe(true);
+    expect(document.activeElement).toBe(early.element);
+    expect(early.element.tabIndex).toBe(0);
+  });
+
+  it("falls back to the first chronological clock when the active segment is detached", () => {
+    const controller = testController();
+    const a = mounted("a", 0, 10, 11);
+    const b = mounted("b", 0, 12, 13);
+    controller.register(a);
+    controller.register(b);
+    b.element.focus();
+    controller.handleFocus(b.element);
+
+    // A refresh can leave a segment registered while its element is already
+    // out of the document; such a segment must not receive the focus.
+    b.element.remove();
+
+    const moved = controller.focusActiveClock();
+
+    expect(moved).toBe(true);
+    expect(document.activeElement).toBe(a.element);
+  });
+
+  it("returns false without segments and keeps the focus", () => {
+    const controller = testController();
+    const button = document.createElement("button");
+    document.body.append(button);
+    button.focus();
+
+    expect(controller.focusActiveClock()).toBe(false);
+    expect(document.activeElement).toBe(button);
+  });
+
+  it("keeps the tab stops when the focus is already on the active segment", () => {
+    const controller = testController();
+    const a = mounted("a", 0, 10, 11);
+    const b = mounted("b", 0, 12, 13);
+    controller.register(a);
+    controller.register(b);
+    a.element.focus();
+    controller.handleFocus(a.element);
+
+    const moved = controller.focusActiveClock();
+
+    expect(moved).toBe(true);
+    expect(document.activeElement).toBe(a.element);
+    expect(a.element.tabIndex).toBe(0);
+    expect(b.element.tabIndex).toBe(-1);
+  });
+
   it("reads the geometry at navigation time, not at registration time", () => {
     const rects = new Map<HTMLElement, Rectangle>();
     const controller = new ClockFocusController({

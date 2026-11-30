@@ -140,6 +140,12 @@ document.addEventListener("keydown", (event: KeyboardEvent) => {
     case "w":
       calendar.changeView("timeGridWeek");
       break;
+    case "c":
+      // Jump target and empty-group behavior live in the navigation module.
+      if (!clockFocus.focusActiveClock()) {
+        statusLine.textContent = "No editable clocks";
+      }
+      break;
   }
 });
 

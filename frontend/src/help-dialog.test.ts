@@ -17,10 +17,20 @@ describe("help dialog calendar shortcuts", () => {
     }
   });
 
+  it("lists the jump shortcut before the navigation keys", () => {
+    const entries = calendarEntries();
+    const jumpIndex = entries.findIndex((entry) => entry.keys === "c");
+    const arrowsIndex = entries.findIndex((entry) => entry.keys.startsWith("Arrow keys"));
+
+    expect(jumpIndex).toBeGreaterThanOrEqual(0);
+    expect(jumpIndex).toBeLessThan(arrowsIndex);
+  });
+
   it("documents the spatial navigation controls", () => {
     const entries = calendarEntries();
     const byKeys = new Map(entries.map((entry) => [entry.keys, entry.description]));
 
+    expect(byKeys.get("c")).toBe("Jump into the editable clocks");
     expect(byKeys.get("Arrow keys or h/j/k/l")).toBe("Move between editable clocks");
     expect(byKeys.get("Home / End")).toBe("Move to the first or last editable clock");
     expect(byKeys.get("Tab")).toBe("Enter or leave the editable clock group");

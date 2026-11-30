@@ -291,6 +291,40 @@ export class ClockFocusController {
     return this.activeSegment;
   }
 
+  /**
+   * Moves the DOM focus to the clock that owns the tab stop, so one key
+   * press reaches the editable clock group. The target is the active tab
+   * stop; when that segment is unregistered or detached, the target is the
+   * first connected segment in chronological order. Returns false when no
+   * connected segment exists; nothing changes then. Calling it while the
+   * focus already sits on an editable clock keeps the focus there.
+   */
+  focusActiveClock(): boolean {
+    const target = this.jumpTarget();
+    if (target === null) {
+      return false;
+    }
+    this.interacted = true;
+    target.element.focus();
+    return true;
+  }
+
+  /** Connected segment that a jump should focus, or null when none exists. */
+  private jumpTarget(): MountedSegment | null {
+    const active =
+      this.activeSegment !== null ? this.segments.get(this.activeSegment) : undefined;
+    if (active !== undefined && active.element.isConnected) {
+      return active;
+    }
+    const first = firstClockInTimeOrder(this.connectedClocks());
+    return first !== null ? (this.segments.get(first.key as HTMLElement) ?? null) : null;
+  }
+
+  /** Spatial snapshot restricted to segments that are still in the document. */
+  private connectedClocks(): SpatialClock[] {
+    return this.spatialClocks().filter((clock) => (clock.key as HTMLElement).isConnected);
+  }
+
   /** Makes the focused segment the active tab stop. Call from the focus event of a clock element. */
   handleFocus(element: HTMLElement): void {
     if (this.segments.has(element) && element !== this.activeSegment) {

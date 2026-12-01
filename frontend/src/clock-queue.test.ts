@@ -471,4 +471,20 @@ describe("ClockTimeQueue", () => {
     expect(mock.requests[0].start.getTime()).toBe(new Date("2025-01-01T09:00:00").getTime() + SLOT_MS);
     expect(mock.requests[0].expectedRevision).toBe("r8");
   });
+
+  it("keeps aliases acyclic when an entry returns to an earlier id", async () => {
+    mock.respondWith({ ...entry("r1"), id: "e2" });
+    queue.command("e1", "move", base(), SLOT_MS);
+    await drain();
+
+    mock.respondWith({ ...entry("r2"), id: "e1" });
+    queue.command("e1", "move", base(), -SLOT_MS);
+    await drain();
+
+    // Calling command() when this invariant is broken loops forever in
+    // resolveId(), so inspect the alias graph without entering that loop.
+    const aliases = (queue as unknown as { aliases: Map<string, string> }).aliases;
+    expect(aliases.get("e1")).toBeUndefined();
+    expect(aliases.get("e2")).toBe("e1");
+  });
 });

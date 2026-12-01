@@ -1,5 +1,7 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
+import { Calendar } from "@fullcalendar/core";
+
 import { ClockFocusController } from "./calendar-navigation";
 
 /**
@@ -38,6 +40,14 @@ function pressC(init: KeyboardEventInit = {}): void {
   document.dispatchEvent(new KeyboardEvent("keydown", { key: "c", cancelable: true, ...init }));
 }
 
+function pressR(init: KeyboardEventInit = {}): void {
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "r", cancelable: true, ...init }));
+}
+
+function spyRefetch(): ReturnType<typeof vi.spyOn> {
+  return vi.spyOn(Calendar.prototype, "refetchEvents").mockReturnValue(undefined);
+}
+
 function statusText(): string | null {
   return document.querySelector(".status-line")?.textContent ?? null;
 }
@@ -61,6 +71,39 @@ describe("calendar wiring", () => {
     pressC();
 
     expect(spy).toHaveBeenCalledTimes(1);
+    spy.mockRestore();
+  });
+
+  it("reloads all sources on the unmodified r key", () => {
+    const spy = spyRefetch();
+
+    pressR();
+
+    expect(spy).toHaveBeenCalledTimes(1);
+    spy.mockRestore();
+  });
+
+  it("keeps the reload behind the global guards for modified keys, dialogs, and typing targets", () => {
+    const spy = spyRefetch();
+
+    pressR({ ctrlKey: true });
+    pressR({ altKey: true });
+    expect(spy).not.toHaveBeenCalled();
+
+    const dialog = document.createElement("dialog");
+    dialog.open = true;
+    document.body.append(dialog);
+    pressR();
+    expect(spy).not.toHaveBeenCalled();
+    dialog.remove();
+
+    const input = document.createElement("input");
+    document.body.append(input);
+    input.focus();
+    pressR();
+    expect(spy).not.toHaveBeenCalled();
+    input.remove();
+
     spy.mockRestore();
   });
 

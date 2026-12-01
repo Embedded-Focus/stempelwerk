@@ -22,6 +22,7 @@ export const sections: HelpDialogSection[] = [
       { keys: "d", description: "Day view" },
       { keys: "w", description: "Week view" },
       { keys: "c", description: "Jump into the editable clocks" },
+      { keys: "r", description: "Reload the calendar files" },
       { keys: "Arrow keys or h/j/k/l", description: "Move between editable clocks" },
       { keys: "Home / End", description: "Move to the first or last editable clock" },
       { keys: "Tab", description: "Enter or leave the editable clock group" },

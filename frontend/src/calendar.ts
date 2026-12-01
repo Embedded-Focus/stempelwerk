@@ -146,6 +146,9 @@ document.addEventListener("keydown", (event: KeyboardEvent) => {
         statusLine.textContent = "No editable clocks";
       }
       break;
+    case "r":
+      reloadAllSources();
+      break;
   }
 });
 
@@ -835,11 +838,15 @@ function updateStats(): void {
 calendar.render();
 applyToolbarButtonTitles();
 
-reloadButton.addEventListener("click", () => {
+// The Reload button and the r key share this path, so a change to the
+// reload behavior reaches both entry points.
+function reloadAllSources(): void {
   refreshCalDAVNext = true;
   calendar.refetchEvents();
   refreshDebugPanel();
-});
+}
+
+reloadButton.addEventListener("click", reloadAllSources);
 
 void getStatus()
   .then((status) => {

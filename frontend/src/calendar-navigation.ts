@@ -345,9 +345,19 @@ export class ClockFocusController {
    * still shows and the id the save returned.
    */
   reportEventRename(oldId: string, newId: string): void {
-    if (oldId !== newId) {
-      this.renamedEvents.set(oldId, newId);
+    if (oldId === newId) {
+      return;
     }
+    // An entry can rename back to an earlier id, for example when a move is
+    // undone. Dropping the outgoing mapping of newId makes newId the sink of
+    // the graph again, so the map stays acyclic and restoreTarget terminates.
+    this.renamedEvents.delete(newId);
+    for (const [from, to] of this.renamedEvents) {
+      if (to === oldId) {
+        this.renamedEvents.set(from, newId);
+      }
+    }
+    this.renamedEvents.set(oldId, newId);
   }
 
   /**

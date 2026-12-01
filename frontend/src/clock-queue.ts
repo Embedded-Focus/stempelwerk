@@ -194,6 +194,10 @@ export class ClockTimeQueue {
     if (oldId === newId) {
       return;
     }
+    // An entry can rename back to an earlier id, for example when a move is
+    // undone. Dropping the outgoing alias of newId makes newId the sink of
+    // the graph again, so the map stays acyclic and resolveId terminates.
+    this.aliases.delete(newId);
     for (const [from, to] of this.aliases) {
       if (to === oldId) {
         this.aliases.set(from, newId);

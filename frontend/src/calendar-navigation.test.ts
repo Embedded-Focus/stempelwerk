@@ -752,6 +752,19 @@ describe("ClockFocusController", () => {
     expect(document.activeElement).toBe(replacement.element);
   });
 
+  it("keeps rename tracking acyclic when an entry returns to an earlier id", () => {
+    const controller = testController();
+    controller.reportEventRename("a-old", "a-new");
+    controller.reportEventRename("a-new", "a-old");
+
+    // A cycle would hang restoreTarget in an endless loop, so inspect the
+    // rename graph instead of exercising it.
+    const renames = (controller as unknown as { renamedEvents: Map<string, string> })
+      .renamedEvents;
+    expect(renames.get("a-old")).toBeUndefined();
+    expect(renames.get("a-new")).toBe("a-old");
+  });
+
   it("restores the nearest segment when the focused clock vanishes", () => {
     const controller = testController();
     const early = mounted("early", 0, 9, 10);

@@ -487,4 +487,25 @@ describe("ClockTimeQueue", () => {
     expect(aliases.get("e1")).toBeUndefined();
     expect(aliases.get("e2")).toBe("e1");
   });
+
+  it("routes stale commands after an entry returns to an earlier id", async () => {
+    mock.respondWith({ ...entry("r1"), id: "e2" });
+    queue.command("e1", "move", base(), SLOT_MS);
+    await drain();
+
+    mock.respondWith({ ...entry("r2"), id: "e1" });
+    queue.command("e1", "move", base(), -SLOT_MS);
+    await drain();
+
+    // The calendar element still shows the middle id until the refresh
+    // installs fresh data. The command must reach the state that is current
+    // again under e1.
+    queue.command("e2", "move", base(), SLOT_MS);
+    await drain();
+
+    expect(mock.requests).toHaveLength(3);
+    expect(mock.requests[2].id).toBe("e1");
+    expect(mock.requests[2].start.getTime()).toBe(base().start.getTime() + SLOT_MS);
+    expect(mock.requests[2].expectedRevision).toBe("r2");
+  });
 });

@@ -28,6 +28,8 @@ export interface ClockQueueCallbacks {
 }
 
 interface QueueState {
+  /** The current event id of the queued entry; a save can rename it. */
+  id: string;
   /** The latest queued target, which later commands build on. */
   start: Date;
   end: Date;
@@ -67,9 +69,17 @@ interface QueueState {
  * save leaves the snapshot in place, so an older overlapping fetch cannot
  * discard a newer snapshot. Revisions are not compared, because they are
  * file-wide hashes with no order.
+ *
+ * A save rewrites the clock line, and event ids are derived from the line
+ * text, so every save gives the entry a new id. The queue follows that
+ * rename: it keys the state by the returned id and keeps an alias from the
+ * old id, so commands that arrive with the stale id still reach the saved
+ * entry instead of failing with 404.
  */
 export class ClockTimeQueue {
   private queues = new Map<string, QueueState>();
+  /** Stale event id to the current queue key; a missing entry means no rename. */
+  private aliases = new Map<string, string>();
   /** Counts snapshot creations; fetch tokens are snapshots of this counter. */
   private generation = 0;
 
@@ -81,9 +91,11 @@ export class ClockTimeQueue {
    * would leave no duration. A rejected command sends no request.
    */
   command(id: string, kind: ClockCommandKind, base: ClockCommandBase, deltaMs: number): boolean {
-    const existing = this.queues.get(id);
+    const key = this.resolveId(id);
+    const existing = this.queues.get(key);
     if (existing === undefined) {
       const fresh: QueueState = {
+        id: key,
         start: base.start,
         end: base.end,
         revision: base.revision,
@@ -91,21 +103,21 @@ export class ClockTimeQueue {
         pending: 0,
         generation: ++this.generation
       };
-      this.queues.set(id, fresh);
+      this.queues.set(key, fresh);
       if (!this.apply(fresh, kind, deltaMs)) {
         // Nothing was queued, so the fresh state must not stay in the map.
-        this.queues.delete(id);
+        this.queues.delete(key);
         return false;
       }
-      this.enqueue(id, fresh);
+      this.enqueue(fresh);
       return true;
     }
-    return this.applyAndEnqueue(id, existing, kind, deltaMs);
+    return this.applyAndEnqueue(existing, kind, deltaMs);
   }
 
   /** True while commands for the event are saved or waiting. */
   isBusy(id: string): boolean {
-    const state = this.queues.get(id);
+    const state = this.queues.get(this.resolveId(id));
     return state !== undefined && state.pending > 0;
   }
 
@@ -116,11 +128,18 @@ export class ClockTimeQueue {
    * because its target is already ahead of the dragged result.
    */
   adopt(id: string, entry: ClockEntry): void {
-    const state = this.queues.get(id);
+    const key = this.resolveId(id);
+    const state = this.queues.get(key);
     if (state !== undefined && state.pending > 0) {
       return;
     }
-    this.queues.set(id, {
+    // The save that produced the entry may also have renamed the event.
+    // Keep the state under the new id and alias the stale id to it, so a
+    // command that arrives before the refresh still reaches this state.
+    this.queues.delete(key);
+    this.renameQueue(key, entry.id);
+    this.queues.set(entry.id, {
+      id: entry.id,
       start: new Date(entry.start),
       end: new Date(entry.end),
       revision: entry.revision,
@@ -156,20 +175,47 @@ export class ClockTimeQueue {
     for (const [id, state] of this.queues) {
       if (state.pending === 0 && state.generation <= token) {
         this.queues.delete(id);
+        this.dropAliasesTo(id);
       }
     }
   }
 
-  private applyAndEnqueue(
-    id: string,
-    state: QueueState,
-    kind: ClockCommandKind,
-    deltaMs: number
-  ): boolean {
+  /** Follows the alias chain; a missing entry means the id is current. */
+  private resolveId(id: string): string {
+    let current = id;
+    while (this.aliases.has(current)) {
+      current = this.aliases.get(current) as string;
+    }
+    return current;
+  }
+
+  /** Points every alias at oldId, and oldId itself, at the new id. */
+  private renameQueue(oldId: string, newId: string): void {
+    if (oldId === newId) {
+      return;
+    }
+    for (const [from, to] of this.aliases) {
+      if (to === oldId) {
+        this.aliases.set(from, newId);
+      }
+    }
+    this.aliases.set(oldId, newId);
+  }
+
+  /** Removes aliases that resolve to a cleared key, so stale ids start fresh. */
+  private dropAliasesTo(key: string): void {
+    for (const [from, to] of this.aliases) {
+      if (to === key) {
+        this.aliases.delete(from);
+      }
+    }
+  }
+
+  private applyAndEnqueue(state: QueueState, kind: ClockCommandKind, deltaMs: number): boolean {
     if (!this.apply(state, kind, deltaMs)) {
       return false;
     }
-    this.enqueue(id, state);
+    this.enqueue(state);
     return true;
   }
 
@@ -187,27 +233,32 @@ export class ClockTimeQueue {
     return true;
   }
 
-  private enqueue(id: string, state: QueueState): void {
+  private enqueue(state: QueueState): void {
     state.pending += 1;
     // Snapshot the target now. A later command advances the state, but this
     // request must save the increment that was accepted for it.
     const target = { start: state.start, end: state.end };
     const step = async (): Promise<void> => {
       // A failure cleared this queue. The command was computed from state
-      // that no longer exists, so it must not be sent.
-      if (this.queues.get(id) !== state) {
+      // that no longer exists, so it must not be sent. The lookup uses the
+      // live id, because an earlier step in this chain may have renamed it.
+      if (this.queues.get(state.id) !== state) {
         state.pending -= 1;
         return;
       }
       try {
         const entry = await this.callbacks.save({
-          id,
+          // Read the live id and revision, so this request reaches the saved
+          // entry even when an earlier request renamed it.
+          id: state.id,
           start: target.start,
           end: target.end,
-          // Read the live revision so this request carries the revision
-          // returned by the request before it.
           expectedRevision: state.revision
         });
+        this.renameQueue(state.id, entry.id);
+        this.queues.delete(state.id);
+        state.id = entry.id;
+        this.queues.set(state.id, state);
         state.revision = entry.revision;
         // The save has completed, so file state from now on includes it.
         // Advance the generation here, not at command creation, or a fetch
@@ -223,8 +274,9 @@ export class ClockTimeQueue {
         }
       } catch (error: unknown) {
         state.pending -= 1;
-        if (this.queues.get(id) === state) {
-          this.queues.delete(id);
+        if (this.queues.get(state.id) === state) {
+          this.queues.delete(state.id);
+          this.dropAliasesTo(state.id);
         }
         this.callbacks.onError(error);
       }

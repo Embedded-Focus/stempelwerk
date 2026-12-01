@@ -710,6 +710,70 @@ describe("ClockFocusController", () => {
     expect(replacement.element.tabIndex).toBe(0);
   });
 
+  it("restores the renamed focused clock after a save", () => {
+    const controller = testController();
+    const a = mounted("a-old", 0, 10, 11);
+    const b = mounted("b", 0, 12, 13);
+    controller.register(a);
+    controller.register(b);
+    a.element.focus();
+    controller.handleFocus(a.element);
+
+    // The save rewrote the clock line, so the refreshed segment mounts with
+    // a new event id and the old id is gone.
+    controller.unregister(a.element);
+    a.element.remove();
+    const replacement = mounted("a-new", 0, 10, 11);
+    controller.register(replacement);
+    controller.reportEventRename("a-old", "a-new");
+
+    controller.reconcile();
+
+    expect(document.activeElement).toBe(replacement.element);
+    expect(replacement.element.tabIndex).toBe(0);
+  });
+
+  it("follows a chain of renames from rapid saves", () => {
+    const controller = testController();
+    const a = mounted("a-old", 0, 10, 11);
+    controller.register(a);
+    a.element.focus();
+    controller.handleFocus(a.element);
+
+    controller.unregister(a.element);
+    a.element.remove();
+    const replacement = mounted("a-new", 0, 10, 11);
+    controller.register(replacement);
+    controller.reportEventRename("a-old", "a-mid");
+    controller.reportEventRename("a-mid", "a-new");
+
+    controller.reconcile();
+
+    expect(document.activeElement).toBe(replacement.element);
+  });
+
+  it("restores the nearest segment when the focused clock vanishes", () => {
+    const controller = testController();
+    const early = mounted("early", 0, 9, 10);
+    const focused = mounted("focused", 0, 12, 13);
+    const late = mounted("late", 0, 13, 14);
+    controller.register(early);
+    controller.register(focused);
+    controller.register(late);
+    focused.element.focus();
+    controller.handleFocus(focused.element);
+
+    // The focused clock is deleted. The nearest remaining segment sits one
+    // hour below, while the first chronological clock sits three hours above.
+    controller.unregister(focused.element);
+    focused.element.remove();
+
+    controller.reconcile();
+
+    expect(document.activeElement).toBe(late.element);
+    expect(late.element.tabIndex).toBe(0);
+  });
+
   it("restores the matching segment of a refreshed cross-day clock", () => {
     const controller = testController();
     const firstSegment = mounted("multi", 0, 10, 11);

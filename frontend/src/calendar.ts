@@ -199,6 +199,7 @@ const handleClockChange = async (change: ClockTimeChange): Promise<void> => {
     });
     // Publish the dragged result, so a keyboard command during the refresh
     // window chains from the saved state instead of the stale event.
+    clockFocus.reportEventRename(event.id, updated.id);
     clockQueue.adopt(event.id, updated);
     statusLine.textContent = "Clock updated";
     calendar.refetchEvents();
@@ -232,6 +233,12 @@ const clockQueue = new ClockTimeQueue({
       start: start.toISOString(),
       end: end.toISOString(),
       expectedRevision
+    }).then((updated) => {
+      // A save rewrites the clock line and event ids are derived from the
+      // line text, so the saved entry returns from the refresh under a new
+      // id. Report the rename, or the focus restoration loses the entry.
+      clockFocus.reportEventRename(id, updated.id);
+      return updated;
     }),
   onDrained: () => {
     statusLine.textContent = "Clock updated";

@@ -233,6 +233,12 @@ export class ClockFocusController {
   /** Focused segment lost to a refresh; consumed by the next reconcile call. */
   private pendingRestore: PendingRestore | null = null;
   /**
+   * Event id renames reported by saves since the last reconcile. A save
+   * rewrites the clock line and event ids are derived from the line text,
+   * so the saved entry returns from the refresh under a new id.
+   */
+  private renamedEvents = new Map<string, string>();
+  /**
    * True once navigation or a focus change picked the tab stop on purpose.
    * While false, the tab stop keeps following the first segment in time
    * order, so the entry point is stable no matter in which order events
@@ -334,16 +340,30 @@ export class ClockFocusController {
   }
 
   /**
+   * Reports that a save changed the event id, so the next reconcile can
+   * restore the focus on the saved entry. Call with the id the calendar
+   * still shows and the id the save returned.
+   */
+  reportEventRename(oldId: string, newId: string): void {
+    if (oldId !== newId) {
+      this.renamedEvents.set(oldId, newId);
+    }
+  }
+
+  /**
    * Repairs the tab stop and the DOM focus after a refresh replaced event
    * elements. calendar.ts calls this once from a lifecycle hook that runs
    * after the event DOM update, so no per-event timer is needed. The rules:
    * another control keeps the focus; a returned event restores the segment
    * closest to the old position, otherwise its closest remaining segment;
-   * a vanished event falls back to the first chronological segment; focus
-   * moves only from document.body; the pending restoration is always
-   * cleared.
+   * a vanished event falls back to the segment nearest to the old position,
+   * which keeps the focus in the region the user worked in; focus moves
+   * only from document.body; the pending restoration and the recorded
+   * renames are always cleared.
    */
   reconcile(): void {
+    const renames = this.renamedEvents;
+    this.renamedEvents = new Map();
     const pending = this.pendingRestore;
     if (pending === null) {
       return;
@@ -353,7 +373,7 @@ export class ClockFocusController {
     // The browser drops a removed element's focus to body; that is the one
     // state in which the calendar may take the focus back.
     const focusIsFree = owner === null || owner === document.body;
-    const target = this.restoreTarget(pending);
+    const target = this.restoreTarget(pending, renames);
     if (target === null) {
       // No editable segment remains; leave the focus where the browser put it.
       return;
@@ -365,21 +385,36 @@ export class ClockFocusController {
     }
   }
 
-  private restoreTarget(pending: PendingRestore): MountedSegment | null {
-    let closest: MountedSegment | null = null;
-    let closestDistance = Infinity;
+  private restoreTarget(pending: PendingRestore, renames: Map<string, string>): MountedSegment | null {
+    // A save renamed the focused entry; follow the renames to its new id.
+    let wanted = pending.eventId;
+    while (renames.has(wanted)) {
+      wanted = renames.get(wanted) as string;
+    }
+    const candidates: { segment: MountedSegment; distance: number }[] = [];
     for (const segment of this.segments.values()) {
-      if (segment.eventId !== pending.eventId) {
-        continue;
-      }
       const rect = this.readRect(segment.element);
       const distance = Math.abs(rect.top - pending.top) + Math.abs(rect.left - pending.left);
-      if (distance < closestDistance) {
-        closestDistance = distance;
-        closest = segment;
-      }
+      candidates.push({ segment, distance });
     }
-    return closest ?? this.firstChronologicalSegment();
+    if (candidates.length === 0) {
+      return null;
+    }
+    // Distance first, then chronological order, then geometry, so ties pick
+    // a stable segment no matter in which order the events mounted.
+    candidates.sort(
+      (a, b) =>
+        a.distance - b.distance ||
+        a.segment.start.getTime() - b.segment.start.getTime() ||
+        a.segment.end.getTime() - b.segment.end.getTime() ||
+        compareIds(a.segment.eventId, b.segment.eventId) ||
+        this.readRect(a.segment.element).top - this.readRect(b.segment.element).top ||
+        this.readRect(a.segment.element).left - this.readRect(b.segment.element).left
+    );
+    return (
+      candidates.find((candidate) => candidate.segment.eventId === wanted)?.segment ??
+      candidates[0].segment
+    );
   }
 
   /**

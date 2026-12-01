@@ -406,4 +406,69 @@ describe("ClockTimeQueue", () => {
     await drain();
     expect(mock.requests[0].end.getTime()).toBe(base().start.getTime() + 2 * SLOT_MS);
   });
+
+  it("sends the new id to the second request when the first save renames the event", async () => {
+    // A save rewrites the clock line, and event ids are derived from the
+    // line text, so the save returns an entry with a new id.
+    mock.respondWith({ ...entry("r1"), id: "e2" });
+    queue.command("e1", "move", base(), SLOT_MS);
+    // This command arrives before the refresh, still carrying the stale id.
+    queue.command("e1", "move", base(), SLOT_MS);
+    await drain();
+
+    expect(mock.requests).toHaveLength(2);
+    expect(mock.requests[0].id).toBe("e1");
+    expect(mock.requests[1].id).toBe("e2");
+    expect(mock.requests[1].expectedRevision).toBe("r1");
+    expect(mock.requests[1].start.getTime()).toBe(base().start.getTime() + 2 * SLOT_MS);
+  });
+
+  it("chains a command with the stale id from the renamed snapshot", async () => {
+    mock.respondWith({ ...entry("r1"), id: "e2" });
+    queue.command("e1", "move", base(), SLOT_MS);
+    await drain();
+
+    // The refresh has not installed fresh data yet, and the element still
+    // carries the old id. The command must reach the renamed snapshot.
+    queue.command("e1", "move", base(), SLOT_MS);
+    await drain();
+
+    expect(mock.requests).toHaveLength(2);
+    expect(mock.requests[1].id).toBe("e2");
+    expect(mock.requests[1].start.getTime()).toBe(base().start.getTime() + 2 * SLOT_MS);
+    expect(mock.requests[1].expectedRevision).toBe("r1");
+  });
+
+  it("clears the renamed snapshot at the acknowledge and starts fresh", async () => {
+    mock.respondWith({ ...entry("r1"), id: "e2" });
+    queue.command("e1", "move", base(), SLOT_MS);
+    await drain();
+
+    // A fetch that began after the save supersedes the snapshot.
+    const token = queue.beginFetch();
+    queue.acknowledgeFetch(token);
+
+    queue.command("e1", "move", base(), SLOT_MS);
+    await drain();
+    expect(mock.requests[1].id).toBe("e1");
+    expect(mock.requests[1].start.getTime()).toBe(base().start.getTime() + SLOT_MS);
+    expect(mock.requests[1].expectedRevision).toBe("r0");
+  });
+
+  it("chains a command from an adopted drag result under its new id", async () => {
+    queue.adopt("e1", {
+      ...entry("r8"),
+      id: "e2",
+      start: "2025-01-01T09:00:00",
+      end: "2025-01-01T09:30:00"
+    });
+    // The element still carries the old id until the refresh installs it.
+    queue.command("e1", "move", base(), SLOT_MS);
+    await drain();
+
+    expect(mock.requests).toHaveLength(1);
+    expect(mock.requests[0].id).toBe("e2");
+    expect(mock.requests[0].start.getTime()).toBe(new Date("2025-01-01T09:00:00").getTime() + SLOT_MS);
+    expect(mock.requests[0].expectedRevision).toBe("r8");
+  });
 });

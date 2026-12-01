@@ -633,12 +633,12 @@ const handleEventOpen = (event: EventApi, element: HTMLElement): void => {
         if (error instanceof ClockUpdateError && error.status === 409) {
           statusLine.textContent = "Org file changed on disk - reloading calendar";
           calendar.refetchEvents();
-          return;
+          throw new Error("The Org file changed on disk. Close the dialog and try again.");
         }
         if (error instanceof ClockUpdateError && error.status === 404) {
           statusLine.textContent = "This entry no longer exists - reloading calendar";
           calendar.refetchEvents();
-          return;
+          throw new Error("This entry no longer exists. Close the dialog.");
         }
         console.error(error);
         throw new Error("Could not append an entry");
@@ -658,12 +658,12 @@ const handleEventOpen = (event: EventApi, element: HTMLElement): void => {
           if (error instanceof ClockUpdateError && error.status === 409) {
             statusLine.textContent = "Org file changed on disk - reloading calendar";
             calendar.refetchEvents();
-            return;
+            throw new Error("The Org file changed on disk. Close the dialog and try again.");
           }
           if (error instanceof ClockUpdateError && error.status === 404) {
             statusLine.textContent = "This entry no longer exists - reloading calendar";
             calendar.refetchEvents();
-            return;
+            throw new Error("This entry no longer exists. Close the dialog.");
           }
           if (
             error instanceof ClockUpdateError &&
@@ -696,7 +696,7 @@ const handleEventOpen = (event: EventApi, element: HTMLElement): void => {
           if (error instanceof ClockUpdateError && error.status === 409) {
             statusLine.textContent = "Org file changed on disk - reloading calendar";
             calendar.refetchEvents();
-            return;
+            throw new Error("The Org file changed on disk. Close the dialog and try again.");
           }
           if (error instanceof ClockUpdateError && error.status === 404) {
             if (error.code === "unknown_heading_id") {
@@ -706,7 +706,7 @@ const handleEventOpen = (event: EventApi, element: HTMLElement): void => {
             }
             statusLine.textContent = "This entry no longer exists - reloading calendar";
             calendar.refetchEvents();
-            return;
+            throw new Error("This entry no longer exists. Close the dialog.");
           }
           if (
             error instanceof ClockUpdateError &&
@@ -744,12 +744,12 @@ const handleEventOpen = (event: EventApi, element: HTMLElement): void => {
           if (error instanceof ClockUpdateError && error.status === 409) {
             statusLine.textContent = "Org file changed on disk - reloading calendar";
             calendar.refetchEvents();
-            return;
+            throw new Error("The Org file changed on disk. Close the dialog and try again.");
           }
           if (error instanceof ClockUpdateError && error.status === 404) {
             statusLine.textContent = "This entry no longer exists - reloading calendar";
             calendar.refetchEvents();
-            return;
+            throw new Error("This entry no longer exists. Close the dialog.");
           }
           if (
             error instanceof ClockUpdateError &&

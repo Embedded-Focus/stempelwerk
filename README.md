@@ -110,6 +110,47 @@ The browser only receives configured file IDs. Calendar filtering uses repeated
 `file_id` query parameters, for example
 `/api/v1/clocks?...&file_id=work&file_id=customers`.
 
+The example configuration in `config.example.toml` shows every setting,
+including `clock_in_logbook`, `first_day`, `snap_minutes`,
+`working_hours_start`, and `working_hours_end`.
+
+## Write modes
+
+The `write_mode` setting in `config.toml` controls how the backend writes to
+your Org files:
+
+| Value | Behavior |
+| --- | --- |
+| `auto` (default) | Write directly to disk when it is safe. |
+| `disk` | Always write directly to disk. |
+| `read-only` | Disable all editing. The calendar shows entries, and the API rejects every change. |
+| `emacs` | Not supported yet. The API rejects every change and reports `emacs_not_supported`. |
+
+The server binds to `127.0.0.1` by default. Do not expose it to a network
+without adding authentication first.
+
+## Editing behavior
+
+Stempelwerk treats your Org files as the only data store and changes them
+in small, safe steps:
+
+- The backend records a checksum of each Org file when the calendar loads.
+  Before it writes, it compares the checksum with the file on disk. If Emacs
+  or another program changed the file, the backend rejects the change and the
+  calendar reloads. No change is written.
+- The Org writer changes one exact `CLOCK:` line at a time. It never
+  reformats the rest of the file, so text that you did not edit stays
+  byte-for-byte identical.
+- New clock entries go into the `:LOGBOOK:` drawer of the target heading.
+  Stempelwerk creates the drawer when it is missing.
+- Start and end times are stored at minute precision. Stempelwerk drops
+  seconds before it writes.
+- Overlapping entries are allowed. Stempelwerk does not check, block, or warn
+  about them.
+- Clock updates do not create backups. Use the "Create backup" button in the
+  debug panel before you experiment. The Demo section explains how to enable
+  the panel.
+
 ## CalDAV calendars (read-only)
 
 Stempelwerk can display events from remote CalDAV calendars next to Org clock

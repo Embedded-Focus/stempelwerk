@@ -1,7 +1,43 @@
-# Agent Guide: Commits
+# Agent Guide
 
-This file tells agents how to create Git commits in this repository.
-Read it before you run `git commit`.
+This file tells agents how to work in this repository. Read the code
+invariants before you change code. Read the commit rules before you run
+`git commit`.
+
+## Code invariants
+
+These rules come from the original project specification. The code
+enforces them, and new code must keep them. Do not weaken a rule without
+a matching change to the tests.
+
+1. Org files are the only data store. Do not add a database or a parallel
+   persistence model.
+2. The Org writer makes the smallest possible text change. It replaces,
+   deletes, inserts, or moves one exact `CLOCK:` line. It never reformats
+   or reserializes unrelated Org content. It never uses a full-document
+   Org serializer.
+3. A mutation compares the expected file revision with the file on disk
+   and rejects the write on a mismatch. Never silently overwrite a
+   revision conflict.
+4. The API never accepts arbitrary file paths from the browser. Org files
+   are configured on the server and exposed to the browser as opaque file
+   IDs.
+5. A visible heading title is not a stable identifier. Store and send the
+   opaque heading ID.
+6. A rename and a reassignment are different operations. A rename changes
+   only the title text of one heading line. A reassignment moves the clock
+   line to another heading.
+7. Keep the Org writer independent of the web layer. Test it without the
+   API.
+
+## Writer test rules
+
+Every test for the Org writer asserts four things:
+
+1. The requested change happened.
+2. Reparsing the output gives the expected clock data.
+3. Unrelated parts of the file are byte-for-byte unchanged.
+4. A stale or ambiguous locator produces no write.
 
 ## One change per commit
 

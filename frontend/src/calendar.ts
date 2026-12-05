@@ -577,6 +577,15 @@ const calendar = new Calendar(calendarElement, {
       }
       clockFocus.handleNavigationKey(event, info.el);
     });
+    // FullCalendar cancels the mousedown to start its drag handling, so a
+    // click does not focus the entry on its own. Focus it here, so a click
+    // selects the entry like the arrow keys do: the focus handler moves the
+    // tab stop, and the keyboard shortcuts then act on this entry.
+    info.el.addEventListener("click", () => {
+      if (document.activeElement !== info.el) {
+        info.el.focus({ preventScroll: true });
+      }
+    });
     info.el.addEventListener("dblclick", (event: MouseEvent) => {
       event.preventDefault();
       handleEventOpen(info.event, info.el);

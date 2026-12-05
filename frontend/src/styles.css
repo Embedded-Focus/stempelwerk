@@ -636,7 +636,9 @@ body {
   color: color-mix(in srgb, CanvasText 70%, transparent);
 }
 
-.fc-event:focus-visible {
+/* The focused entry is the selected one, for the keyboard and after a
+   click. :focus-visible would hide the ring after a click. */
+.fc-event:focus {
   outline: 2px solid AccentColor;
   outline-offset: 1px;
 }

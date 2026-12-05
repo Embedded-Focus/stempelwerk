@@ -184,6 +184,7 @@ Calendar:
 | `Enter` or `Space` | Open the focused entry |
 | `Shift` + arrow keys | Move the focused entry by 15 minutes |
 | `Alt+Shift+Up` / `Alt+Shift+Down` | Change the length of the focused entry |
+| `+` | Append 30 min after the focused entry |
 
 Edit entry dialog:
 
@@ -211,6 +212,13 @@ spaces. Each term must match the heading or one of its parents, so `sre loki`
 finds a "Loki" heading below an "SRE" heading. A term in lower case ignores
 case. The tree shows the matched letters marked and the parents of each hit
 dimmed.
+
+Append 30 min (`+` in the calendar, `Alt+A` in the dialog) adds a new
+clock entry to the same heading. The entry starts where the focused entry
+ends. When other entries already use that time, it goes into the next gap
+that holds 30 minutes on the same day. Entries from all configured Org files
+count, CalDAV events do not. When the day has no such gap, nothing changes
+and the status line says so.
 
 The calendar navigation keys do nothing while you type in an input or while a
 dialog is open. CalDAV events are read-only, so the move and resize keys work

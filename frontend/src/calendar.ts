@@ -31,6 +31,7 @@ import {
   isTypingTarget,
   type EntryDialogValues
 } from "./clock-dialog";
+import { AppendQueue } from "./append-queue";
 import { ClockTimeQueue } from "./clock-queue";
 import { ClockFocusController, isEditableClock } from "./calendar-navigation";
 import { mountDebugPanel } from "./debug-panel";
@@ -255,6 +256,55 @@ const clockQueue = new ClockTimeQueue({
   }
 });
 
+/** Tells the user where an append landed. It may be a later gap, not the anchor's end. */
+function appendedMessage(entry: ClockEntry): string {
+  const start = eventTimeFormatter.format(new Date(entry.start));
+  const end = eventTimeFormatter.format(new Date(entry.end));
+  return `Appended ${entry.duration_minutes} min, ${start} to ${end}`;
+}
+
+/** Turns a failed append into a status line text. */
+function appendErrorMessage(error: unknown): string {
+  if (error instanceof ClockUpdateError) {
+    if (error.status === 409) {
+      return "Org file changed on disk - reloading calendar";
+    }
+    if (error.status === 404) {
+      return "This entry no longer exists - reloading calendar";
+    }
+    if (error.code === "no_free_slot") {
+      return "No free 30-minute slot left on this day";
+    }
+  }
+  return "Could not append an entry";
+}
+
+/**
+ * A message that must survive the next calendar refresh. The refresh replaces
+ * the status line with the clock count, which would hide where an append
+ * landed.
+ */
+let statusNote: string | null = null;
+
+// The + key appends to the focused entry. The queue runs one append at a
+// time, so quick presses append several entries in a row.
+const appendQueue = new AppendQueue({
+  append: (id, expectedRevision) => appendClock({ id, expectedRevision }),
+  onAppended: (entry: ClockEntry) => {
+    statusLine.textContent = appendedMessage(entry);
+  },
+  onDrained: () => {
+    statusNote = statusLine.textContent;
+    calendar.refetchEvents();
+  },
+  onError: (error: unknown) => {
+    console.error(error);
+    statusLine.textContent = appendErrorMessage(error);
+    statusNote = statusLine.textContent;
+    calendar.refetchEvents();
+  }
+});
+
 /** Owns the roving tab stop and the spatial navigation over the mounted editable clock segments. */
 const clockFocus = new ClockFocusController();
 
@@ -323,6 +373,40 @@ function handleClockEditKey(event: KeyboardEvent, clock: EventApi): boolean {
   return true;
 }
 
+/**
+ * Appends a 30-minute entry after the clock, for the + key. The backend puts
+ * it at the clock's end or in the next free gap of that day. Returns true
+ * when the key belongs to this action, even when the clock cannot be edited.
+ */
+const handleClockAppendKey = (event: KeyboardEvent, clock: EventApi): boolean => {
+  if (event.key !== "+" || event.ctrlKey || event.metaKey || event.altKey) {
+    return false;
+  }
+  event.preventDefault();
+  const props = clock.extendedProps as {
+    sourceKind?: unknown;
+    editable?: unknown;
+    revision?: unknown;
+    fileId?: unknown;
+  };
+  if (
+    props.sourceKind !== "org" ||
+    props.editable === false ||
+    typeof props.revision !== "string" ||
+    typeof props.fileId !== "string"
+  ) {
+    return true;
+  }
+  if (clockQueue.isBusy(clock.id)) {
+    // A move or resize of this entry is still saving. Its result changes the
+    // entry's id and the file revision, so an append now would conflict.
+    statusLine.textContent = "Wait until the change is saved, then press + again";
+    return true;
+  }
+  appendQueue.command(clock.id, props.fileId, props.revision);
+  return true;
+};
+
 const calendar = new Calendar(calendarElement, {
   plugins: [interactionPlugin, timeGridPlugin],
   initialView: "timeGridWeek",
@@ -354,6 +438,7 @@ const calendar = new Calendar(calendarElement, {
     // that existed before this point once the fetch completes; saves made
     // while the fetch was running stay retained.
     const fetchToken = clockQueue.beginFetch();
+    const appendFetchToken = appendQueue.beginFetch();
 
     // Fetch both source kinds independently so one failure keeps the other's
     // events on the calendar. An empty Org selection resolves to no clocks;
@@ -446,12 +531,17 @@ const calendar = new Calendar(calendarElement, {
 
     const summary = `${clockInputs.length} clocks, ${caldavInputs.length} calendar events`;
     statusLine.textContent = warnings.length > 0 ? `${summary} - ${warnings.join("; ")}` : summary;
+    if (statusNote !== null) {
+      statusLine.textContent = `${statusNote} - ${statusLine.textContent}`;
+      statusNote = null;
+    }
     // Close the fetch. A failed Org fetch clears nothing, because it says
     // nothing about the clock state. A completed fetch clears every snapshot
     // that existed before it began, no matter which revision the fetch
     // returned: revisions are file-wide hashes, so only the fetch order
     // decides whether the data includes a save.
     clockQueue.acknowledgeFetch(orgResult.status === "fulfilled" ? fetchToken : null);
+    appendQueue.acknowledgeFetch(orgResult.status === "fulfilled" ? appendFetchToken : null);
     return [...clockInputs, ...caldavInputs];
   },
   eventDidMount: (info: EventMountArg) => {
@@ -477,7 +567,7 @@ const calendar = new Calendar(calendarElement, {
         handleEventOpen(info.event, info.el);
         return;
       }
-      if (handleClockEditKey(event, info.event)) {
+      if (handleClockEditKey(event, info.event) || handleClockAppendKey(event, info.event)) {
         return;
       }
       // Navigation applies only while the event element itself holds focus,
@@ -627,7 +717,8 @@ const handleEventOpen = (event: EventApi, element: HTMLElement): void => {
           expectedRevision: revisionState
         });
         revisionState = appended.revision;
-        statusLine.textContent = "Entry appended";
+        statusLine.textContent = appendedMessage(appended);
+        statusNote = statusLine.textContent;
         calendar.refetchEvents();
       } catch (error: unknown) {
         if (error instanceof ClockUpdateError && error.status === 409) {
@@ -639,6 +730,9 @@ const handleEventOpen = (event: EventApi, element: HTMLElement): void => {
           statusLine.textContent = "This entry no longer exists - reloading calendar";
           calendar.refetchEvents();
           throw new Error("This entry no longer exists. Close the dialog.");
+        }
+        if (error instanceof ClockUpdateError && error.code === "no_free_slot") {
+          throw new Error("No free 30-minute slot is left on this day.");
         }
         console.error(error);
         throw new Error("Could not append an entry");

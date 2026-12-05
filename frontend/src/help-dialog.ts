@@ -28,7 +28,8 @@ export const sections: HelpDialogSection[] = [
       { keys: "Tab", description: "Enter or leave the editable clock group" },
       { keys: "Enter or Space", description: "Open the focused entry" },
       { keys: "Shift+Arrow", description: "Move the focused entry by 15 minutes" },
-      { keys: "Alt+Shift+Up / Alt+Shift+Down", description: "Change the length of the focused entry" }
+      { keys: "Alt+Shift+Up / Alt+Shift+Down", description: "Change the length of the focused entry" },
+      { keys: "+", description: "Append 30 min after the focused entry, in the next free gap" }
     ]
   },
   {

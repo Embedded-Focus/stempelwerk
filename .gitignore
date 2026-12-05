@@ -39,6 +39,7 @@ __pypackages__/
 config.toml
 config.local.toml
 !demo/config.toml
+tasks/
 
 # Frontend dependencies and build output
 frontend/node_modules/

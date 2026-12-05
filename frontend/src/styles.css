@@ -351,15 +351,30 @@ body {
   padding-left: calc(1em + 4px);
 }
 
+/* The tree item also contains its child group, so all row styling goes on
+   the row. Styling the item itself would paint the whole subtree. */
 .heading-tree-node {
+  color: inherit;
+  min-width: 0;
+}
+
+.heading-tree-node:focus {
+  outline: none;
+}
+
+.heading-tree-node-row {
   display: flex;
   align-items: baseline;
   gap: 4px;
-  color: inherit;
   cursor: pointer;
   padding: 2px 4px;
   border-radius: 4px;
   min-width: 0;
+}
+
+.heading-tree-node:focus-visible > .heading-tree-node-row {
+  outline: 2px solid #2563eb;
+  outline-offset: -2px;
 }
 
 .heading-tree-node-label {
@@ -370,7 +385,7 @@ body {
 
 /* Branch nodes draw a disclosure triangle; leaf nodes get a spacer so the
    labels line up. */
-.heading-tree-node[aria-expanded]::before {
+.heading-tree-node[aria-expanded] > .heading-tree-node-row::before {
   content: "▾";
   flex: none;
   width: 1em;
@@ -379,27 +394,27 @@ body {
   transition: transform 0.15s ease;
 }
 
-.heading-tree-node[aria-expanded="true"]::before {
+.heading-tree-node[aria-expanded="true"] > .heading-tree-node-row::before {
   transform: none;
 }
 
-.heading-tree-node:not([aria-expanded])::before {
+.heading-tree-node:not([aria-expanded]) > .heading-tree-node-row::before {
   content: "";
   flex: none;
   width: 1em;
 }
 
-.heading-tree-node[aria-disabled="true"] {
+.heading-tree-node[aria-disabled="true"] > .heading-tree-node-row {
   opacity: 0.6;
   cursor: default;
 }
 
-.heading-tree-selected {
-  background: #2563eb !important;
-  color: #ffffff !important;
+.heading-tree-selected > .heading-tree-node-row {
+  background: #2563eb;
+  color: #ffffff;
 }
 
-.heading-tree-current {
+.heading-tree-current > .heading-tree-node-row {
   font-weight: bold;
 }
 

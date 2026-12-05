@@ -51,10 +51,16 @@ function createNode(
     item.setAttribute(name, value);
   }
 
+  // The row holds the triangle and the label. The child group must follow the
+  // row, not sit inside it: in one flex row, the group would start to the
+  // right of the label, and each level would indent by a whole title.
+  const row = document.createElement("div");
+  row.className = "heading-tree-node-row";
   const labelText = document.createElement("span");
   labelText.className = "heading-tree-node-label";
   labelText.textContent = label;
-  item.append(labelText);
+  row.append(labelText);
+  item.append(row);
 
   let group: HTMLElement | null = null;
   if (hasChildren) {

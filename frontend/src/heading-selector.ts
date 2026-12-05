@@ -238,15 +238,24 @@ export function createHeadingTree(options: HeadingTreeOptions): HTMLElement {
     node.item.tabIndex = 0;
   };
 
-  /** Moves the roving tab stop to the focused node, the current heading, or the first node. */
+  /** The hits of the active search. Empty when the search field is empty. */
+  let searchHits = new Set<HeadingNode>();
+
+  /**
+   * Moves the roving tab stop to the focused node. Without a focused node,
+   * a search puts it on the first hit that can be selected, so the keyboard
+   * reaches it first. Without a search, it goes to the current heading.
+   */
   const updateRovingTabindex = (): void => {
     const visible = visibleNodes();
     const active = document.activeElement;
     const activeNode = active instanceof HTMLElement ? nodeByItem.get(active) : undefined;
-    const target =
-      activeNode !== undefined && visible.includes(activeNode)
-        ? activeNode
+    const fallback =
+      searchHits.size > 0
+        ? (visible.find((node) => searchHits.has(node) && isSelectable(node)) ??
+          visible.find((node) => searchHits.has(node)))
         : visible.find((node) => node.heading !== null && node.heading.id === options.currentHeadingId);
+    const target = activeNode !== undefined && visible.includes(activeNode) ? activeNode : fallback;
     if (target !== undefined) {
       setTabStop(target);
       return;
@@ -345,7 +354,13 @@ export function createHeadingTree(options: HeadingTreeOptions): HTMLElement {
         move(visible[index + 1]);
         break;
       case "ArrowUp":
-        move(visible[index - 1]);
+        if (index === 0) {
+          // The top of the tree leads back to the search field.
+          event.preventDefault();
+          search.focus();
+        } else {
+          move(visible[index - 1]);
+        }
         break;
       case "Home":
         move(visible[0]);
@@ -377,14 +392,19 @@ export function createHeadingTree(options: HeadingTreeOptions): HTMLElement {
     }
   });
 
+  // ArrowDown and Enter move from the search field into the results, onto
+  // the roving tab stop. That is the first selectable hit during a search.
   search.addEventListener("keydown", (event: KeyboardEvent) => {
-    if (event.key === "Enter") {
-      event.preventDefault();
+    if (event.key !== "Enter" && event.key !== "ArrowDown") {
+      return;
     }
+    event.preventDefault();
+    focusNode(visibleNodes().find((node) => node.item.tabIndex === 0));
   });
 
   /** Opens the current file and the path to the current heading, and shows all items. */
   const applyInitialOpenState = (): void => {
+    searchHits = new Set();
     for (const node of allNodes) {
       node.item.hidden = false;
       node.item.classList.remove("heading-tree-context");
@@ -415,6 +435,7 @@ export function createHeadingTree(options: HeadingTreeOptions): HTMLElement {
         hits.set(node, positions);
       }
     }
+    searchHits = new Set(hits.keys());
 
     const keep = new Set<HeadingNode>();
     for (const node of hits.keys()) {

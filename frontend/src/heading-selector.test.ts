@@ -346,4 +346,69 @@ describe("search", () => {
     expect(visibleTexts).toContain("Alpha");
     expect(visibleTexts).toContain("Beta");
   });
+
+  it("moves from the search field to the first selectable hit with ArrowDown", () => {
+    const { root, onSelect } = build();
+    const search = root.querySelector<HTMLInputElement>(".heading-tree-search");
+    if (search === null) {
+      throw new Error("No search field");
+    }
+    search.focus();
+    typeSearch(root, "alpha");
+    press(search, "ArrowDown");
+    // Work and Projects are only context, so the focus skips them.
+    expect(document.activeElement).toBe(item(root, "h-alpha"));
+    press(item(root, "h-alpha"), "Enter");
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onSelect.mock.calls[0][0].id).toBe("h-alpha");
+  });
+
+  it("moves from the search field to the first hit with Enter, without selecting it", () => {
+    const { root, onSelect } = build();
+    const search = root.querySelector<HTMLInputElement>(".heading-tree-search");
+    if (search === null) {
+      throw new Error("No search field");
+    }
+    search.focus();
+    typeSearch(root, "a");
+    press(search, "Enter");
+    // "a" matches Alpha and Beta. Alpha comes first and can be selected.
+    expect(document.activeElement).toBe(item(root, "h-alpha"));
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it("skips hits that cannot be selected", () => {
+    // The clock belongs to the other file, so all work headings are disabled.
+    const { root } = build({ fileId: "other", currentHeadingId: "h-other-none" });
+    const search = root.querySelector<HTMLInputElement>(".heading-tree-search");
+    if (search === null) {
+      throw new Error("No search field");
+    }
+    search.focus();
+    // "o" matches Work and Projects first, then Other.
+    typeSearch(root, "o");
+    press(search, "ArrowDown");
+    expect(document.activeElement).toBe(item(root, "h-other"));
+  });
+
+  it("goes back to the search field with ArrowUp on the top item", () => {
+    const { root } = build();
+    const search = root.querySelector<HTMLInputElement>(".heading-tree-search");
+    typeSearch(root, "alpha");
+    const top = visibleItems(root)[0];
+    top.focus();
+    press(top, "ArrowUp");
+    expect(document.activeElement).toBe(search);
+  });
+
+  it("moves to the current heading with ArrowDown when the search is empty", () => {
+    const { root } = build();
+    const search = root.querySelector<HTMLInputElement>(".heading-tree-search");
+    if (search === null) {
+      throw new Error("No search field");
+    }
+    search.focus();
+    press(search, "ArrowDown");
+    expect(document.activeElement).toBe(item(root, "h-beta"));
+  });
 });

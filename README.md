@@ -201,7 +201,7 @@ Heading tree in change heading mode:
 | `ArrowDown` or `Enter` | Move from the search field to the first hit |
 | `ArrowUp` / `ArrowDown` | Move between headings |
 | `ArrowRight` / `ArrowLeft` | Open or close a heading with children |
-| `Enter` | Select the focused heading |
+| `Enter` | Select the focused heading, press again to save |
 | `ArrowUp` on the top heading | Go back to the search field |
 
 The heading search is fuzzy, similar to fzf. A heading is a hit when its own

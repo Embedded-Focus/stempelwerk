@@ -8,6 +8,11 @@ export interface HeadingTreeOptions {
   /** The heading the clock belongs to now. It is highlighted and cannot be picked. */
   currentHeadingId: string;
   onSelect: (heading: Heading) => void;
+  /**
+   * Called when the user presses Enter on the heading that is already
+   * selected. The first Enter selects, the second one confirms.
+   */
+  onConfirm?: (heading: Heading) => void;
 }
 
 interface HeadingNode {
@@ -385,6 +390,17 @@ export function createHeadingTree(options: HeadingTreeOptions): HTMLElement {
         }
         break;
       case "Enter":
+        event.preventDefault();
+        if (
+          options.onConfirm !== undefined &&
+          node.heading !== null &&
+          node.item.classList.contains("heading-tree-selected")
+        ) {
+          options.onConfirm(node.heading);
+        } else {
+          select(node);
+        }
+        break;
       case " ":
         event.preventDefault();
         select(node);

@@ -197,6 +197,39 @@ describe("selection", () => {
     expect(alpha.classList.contains("heading-tree-selected")).toBe(true);
   });
 
+  it("confirms with Enter on the selected heading, but not with Space", () => {
+    const onConfirm = vi.fn();
+    const { root, onSelect } = build({ onConfirm });
+    const alpha = item(root, "h-alpha");
+    press(alpha, "Enter");
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onConfirm).not.toHaveBeenCalled();
+    press(alpha, " ");
+    expect(onConfirm).not.toHaveBeenCalled();
+    press(alpha, "Enter");
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    expect(onConfirm.mock.calls[0][0].id).toBe("h-alpha");
+  });
+
+  it("selects, not confirms, when Enter lands on another heading", () => {
+    const onConfirm = vi.fn();
+    const { root, onSelect } = build({ onConfirm });
+    press(item(root, "h-alpha"), "Enter");
+    press(item(root, "h-projects"), "Enter");
+    expect(onConfirm).not.toHaveBeenCalled();
+    expect(onSelect).toHaveBeenCalledTimes(2);
+    expect(onSelect.mock.calls[1][0].id).toBe("h-projects");
+  });
+
+  it("does not confirm a disabled heading", () => {
+    const onConfirm = vi.fn();
+    const { root } = build({ onConfirm });
+    const beta = item(root, "h-beta");
+    press(beta, "Enter");
+    press(beta, "Enter");
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
+
   it("selects through a click", () => {
     const { root, onSelect } = build();
     item(root, "h-alpha").click();

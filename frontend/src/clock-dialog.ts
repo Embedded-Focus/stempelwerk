@@ -386,6 +386,13 @@ export function openEntryDialog(options: EntryDialogOptions): void {
     }
   }
 
+  /** Saves like the Save button, unless the button is disabled right now. */
+  const submitIfEnabled = (): void => {
+    if (!saveButton.disabled) {
+      form.requestSubmit();
+    }
+  };
+
   const loadTree = async (): Promise<void> => {
     if (treeLoaded) {
       const search = treeContainer.querySelector<HTMLInputElement>(".heading-tree-search");
@@ -403,7 +410,9 @@ export function openEntryDialog(options: EntryDialogOptions): void {
           onSelect: (selected: Heading) => {
             targetHeadingId = selected.id;
             targetText.textContent = `New heading: ${selected.outline.join(" / ")}`;
-          }
+          },
+          // Enter on the selected heading saves, like Ctrl+Enter.
+          onConfirm: submitIfEnabled
         })
       );
       treeLoaded = true;
@@ -450,9 +459,7 @@ export function openEntryDialog(options: EntryDialogOptions): void {
   dialog.addEventListener("keydown", (event: KeyboardEvent) => {
     if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key === "Enter") {
       event.preventDefault();
-      if (!saveButton.disabled) {
-        form.requestSubmit();
-      }
+      submitIfEnabled();
       return;
     }
     if (event.key === "/" && mode === "reassign" && !isTypingTarget(document.activeElement)) {

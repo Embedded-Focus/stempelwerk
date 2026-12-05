@@ -49,7 +49,7 @@ export const sections: HelpDialogSection[] = [
       { keys: "ArrowDown or Enter", description: "Move from the search field to the first hit" },
       { keys: "ArrowUp / ArrowDown", description: "Move between headings" },
       { keys: "ArrowRight / ArrowLeft", description: "Open or close a heading with children" },
-      { keys: "Enter", description: "Select the focused heading" },
+      { keys: "Enter", description: "Select the focused heading, press again to save" },
       { keys: "ArrowUp on the top heading", description: "Go back to the search field" }
     ]
   }

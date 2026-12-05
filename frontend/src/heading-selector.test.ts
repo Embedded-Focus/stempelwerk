@@ -297,4 +297,53 @@ describe("search", () => {
     expect(fileItem(root, "other").getAttribute("aria-expanded")).toBe("false");
     expect(tabStop(root)?.getAttribute("data-heading-id")).toBe("h-beta");
   });
+
+  it("does not show children only because their parent matches", () => {
+    const { root } = build();
+    typeSearch(root, "projects");
+    const visibleTexts = visibleItems(root).map(labelText);
+    expect(visibleTexts).toContain("Projects");
+    expect(visibleTexts).not.toContain("Alpha");
+    expect(visibleTexts).not.toContain("Beta");
+  });
+
+  it("lets extra terms match an ancestor of the hit", () => {
+    const { root } = build();
+    typeSearch(root, "proj alpha");
+    const visibleTexts = visibleItems(root).map(labelText);
+    expect(visibleTexts).toContain("Alpha");
+    expect(visibleTexts).not.toContain("Beta");
+    // Projects is only an ancestor here, because "alpha" is not in its label.
+    expect(item(root, "h-projects").classList.contains("heading-tree-context")).toBe(true);
+    expect(item(root, "h-alpha").classList.contains("heading-tree-context")).toBe(false);
+  });
+
+  it("finds a heading through a compact fuzzy match and marks the matched letters", () => {
+    const { root } = build();
+    typeSearch(root, "alpa");
+    expect(visibleItems(root).map(labelText)).toContain("Alpha");
+    const marks = [...item(root, "h-alpha").querySelectorAll("mark")].map((mark) => mark.textContent);
+    expect(marks).toEqual(["Alp", "a"]);
+  });
+
+  it("removes the marks and the context dimming when the search is cleared", () => {
+    const { root } = build();
+    typeSearch(root, "alpha");
+    typeSearch(root, "");
+    expect(root.querySelectorAll("mark")).toHaveLength(0);
+    expect(root.querySelectorAll(".heading-tree-context")).toHaveLength(0);
+    expect(labelText(item(root, "h-alpha"))).toBe("Alpha");
+  });
+
+  it("shows the hidden children of a hit when the user expands it", () => {
+    const { root } = build();
+    typeSearch(root, "projects");
+    const projects = item(root, "h-projects");
+    expect(projects.getAttribute("aria-expanded")).toBe("false");
+    press(projects, "ArrowRight");
+    expect(projects.getAttribute("aria-expanded")).toBe("true");
+    const visibleTexts = visibleItems(root).map(labelText);
+    expect(visibleTexts).toContain("Alpha");
+    expect(visibleTexts).toContain("Beta");
+  });
 });

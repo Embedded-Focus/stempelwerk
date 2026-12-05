@@ -1,4 +1,5 @@
 import type { Heading } from "./api";
+import { matchTerm, parseQuery } from "./fuzzy-match";
 
 export interface HeadingTreeOptions {
   headings: Heading[];
@@ -21,6 +22,10 @@ interface HeadingNode {
   item: HTMLElement;
   /** The element with role="group", or null for a leaf. */
   group: HTMLElement | null;
+  /** The element that shows the label text, with search matches marked. */
+  label: HTMLElement;
+  /** The plain label text, which the search matches against. */
+  text: string;
 }
 
 /**
@@ -72,7 +77,17 @@ function createNode(
     item.append(group);
   }
 
-  const node: HeadingNode = { heading: null, fileId, disabled, parent, children: [], item, group };
+  const node: HeadingNode = {
+    heading: null,
+    fileId,
+    disabled,
+    parent,
+    children: [],
+    item,
+    group,
+    label: labelText,
+    text: label
+  };
   if (parent === null) {
     return node;
   }
@@ -202,6 +217,19 @@ export function createHeadingTree(options: HeadingTreeOptions): HTMLElement {
     node.item.setAttribute("aria-expanded", open ? "true" : "false");
   };
 
+  /**
+   * Opens a node on a user action. A search can hide all children of a hit.
+   * Then they are shown again, so the triangle never opens an empty group.
+   */
+  const openByUser = (node: HeadingNode): void => {
+    if (node.children.every((child) => child.item.hidden)) {
+      for (const child of node.children) {
+        child.item.hidden = false;
+      }
+    }
+    setExpanded(node, true);
+  };
+
   /** Puts the roving tab stop on one node. All other items leave the tab order. */
   const setTabStop = (node: HeadingNode): void => {
     for (const other of allNodes) {
@@ -275,7 +303,11 @@ export function createHeadingTree(options: HeadingTreeOptions): HTMLElement {
     if (!isSelectable(target)) {
       // Disabled nodes only toggle their group, like the old disclosure.
       if (target.group !== null) {
-        setExpanded(target, target.group.hidden);
+        if (target.group.hidden) {
+          openByUser(target);
+        } else {
+          setExpanded(target, false);
+        }
       }
       return;
     }
@@ -324,7 +356,7 @@ export function createHeadingTree(options: HeadingTreeOptions): HTMLElement {
       case "ArrowRight":
         if (node.group !== null && node.group.hidden) {
           event.preventDefault();
-          setExpanded(node, true);
+          openByUser(node);
         } else {
           move(visible[index + 1]);
         }
@@ -355,6 +387,8 @@ export function createHeadingTree(options: HeadingTreeOptions): HTMLElement {
   const applyInitialOpenState = (): void => {
     for (const node of allNodes) {
       node.item.hidden = false;
+      node.item.classList.remove("heading-tree-context");
+      markLabel(node, []);
     }
     const currentPath = pathOfCurrent(allNodes, options.currentHeadingId);
     for (const fileNode of rootNodes) {
@@ -369,38 +403,37 @@ export function createHeadingTree(options: HeadingTreeOptions): HTMLElement {
     list.hidden = false;
   };
 
-  /** Shows only the matches, their ancestor path, and their file groups. */
-  const applySearchFilter = (query: string): void => {
-    const matches = (node: HeadingNode): boolean => {
-      const heading = node.heading;
-      if (heading === null) {
-        return false;
+  /**
+   * Shows the hits, their ancestor path, and their file groups. Ancestors
+   * that are no hit themselves are dimmed, so the hits stand out.
+   */
+  const applySearchFilter = (terms: string[]): void => {
+    const hits = new Map<HeadingNode, number[]>();
+    for (const node of allNodes) {
+      const positions = matchHeading(node, terms);
+      if (positions !== null) {
+        hits.set(node, positions);
       }
-      return (
-        heading.outline.join(" / ").toLowerCase().includes(query) ||
-        (heading.todo !== null && heading.todo.toLowerCase().includes(query))
-      );
-    };
+    }
 
     const keep = new Set<HeadingNode>();
-    for (const node of allNodes) {
-      if (matches(node)) {
-        let parent: HeadingNode | null = node;
-        while (parent !== null) {
-          keep.add(parent);
-          parent = parent.parent;
-        }
+    for (const node of hits.keys()) {
+      let parent: HeadingNode | null = node;
+      while (parent !== null && !keep.has(parent)) {
+        keep.add(parent);
+        parent = parent.parent;
       }
     }
 
     for (const node of allNodes) {
-      if (node.heading === null) {
-        node.item.hidden = !node.children.some((child) => keep.has(child));
-      } else {
-        node.item.hidden = !keep.has(node);
-      }
+      node.item.hidden = !keep.has(node);
+      node.item.classList.toggle(
+        "heading-tree-context",
+        node.heading !== null && keep.has(node) && !hits.has(node)
+      );
+      markLabel(node, hits.get(node) ?? []);
       if (node.group !== null) {
-        setExpanded(node, keep.has(node));
+        setExpanded(node, node.children.some((child) => keep.has(child)));
       }
     }
 
@@ -413,11 +446,14 @@ export function createHeadingTree(options: HeadingTreeOptions): HTMLElement {
   updateRovingTabindex();
 
   search.addEventListener("input", () => {
-    const query = search.value.trim().toLowerCase();
-    if (query === "") {
+    const terms = parseQuery(search.value);
+    if (terms.length === 0) {
       applyInitialOpenState();
     } else {
-      applySearchFilter(query);
+      applySearchFilter(terms);
+      // The list may still be scrolled to the current heading. Start at the
+      // top, so the first hits are in view.
+      list.scrollTop = 0;
     }
     updateRovingTabindex();
     // A search that hides the focused node must not leave the focus there.
@@ -436,6 +472,74 @@ export function createHeadingTree(options: HeadingTreeOptions): HTMLElement {
   });
 
   return root;
+}
+
+/**
+ * Matches the search terms against one heading. Each term must match the
+ * heading's own label or the label of an ancestor heading, and at least one
+ * term must match the own label. So "labgrid" finds only headings about
+ * labgrid, not all their children, while "labgrid review" also finds a
+ * "Review" heading below a labgrid heading.
+ *
+ * Returns the matched indexes in the own label, or null for no hit.
+ */
+function matchHeading(node: HeadingNode, terms: string[]): number[] | null {
+  if (node.heading === null) {
+    return null;
+  }
+  const own = new Set<number>();
+  let ownTerms = 0;
+  for (const term of terms) {
+    const positions = matchTerm(node.text, term);
+    if (positions !== null) {
+      ownTerms += 1;
+      for (const position of positions) {
+        own.add(position);
+      }
+      continue;
+    }
+    let ancestor = node.parent;
+    while (ancestor !== null && ancestor.heading !== null && matchTerm(ancestor.text, term) === null) {
+      ancestor = ancestor.parent;
+    }
+    if (ancestor === null || ancestor.heading === null) {
+      return null;
+    }
+  }
+  if (ownTerms === 0) {
+    return null;
+  }
+  return [...own].sort((a, b) => a - b);
+}
+
+/** Shows the label text with the matched characters wrapped in <mark>. */
+function markLabel(node: HeadingNode, positions: number[]): void {
+  if (positions.length === 0) {
+    if (node.label.childElementCount > 0) {
+      node.label.textContent = node.text;
+    }
+    return;
+  }
+  const parts: Node[] = [];
+  let index = 0;
+  while (index < node.text.length) {
+    const matched = positions.includes(index);
+    let end = index + 1;
+    while (end < node.text.length && positions.includes(end) === matched) {
+      end += 1;
+    }
+    const text = node.text.slice(index, end);
+    if (matched) {
+      const mark = document.createElement("mark");
+      mark.className = "heading-tree-match";
+      mark.textContent = text;
+      parts.push(mark);
+    } else {
+      parts.push(document.createTextNode(text));
+    }
+    index = end;
+  }
+  node.label.replaceChildren(...parts);
 }
 
 function nodeLabel(heading: Heading): string {

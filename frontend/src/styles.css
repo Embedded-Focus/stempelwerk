@@ -418,6 +418,18 @@ body {
   font-weight: bold;
 }
 
+/* A search shows the ancestors of each hit for orientation. They are dimmed,
+   so the hits stand out. */
+.heading-tree-context > .heading-tree-node-row {
+  color: color-mix(in srgb, CanvasText 55%, transparent);
+}
+
+.heading-tree-match {
+  background: color-mix(in srgb, #facc15 45%, transparent);
+  color: inherit;
+  border-radius: 2px;
+}
+
 .heading-tree-empty {
   margin: 0;
   color: color-mix(in srgb, CanvasText 70%, transparent);

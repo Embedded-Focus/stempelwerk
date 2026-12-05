@@ -202,6 +202,14 @@ Heading tree in change heading mode:
 | `ArrowRight` / `ArrowLeft` | Open or close a heading with children |
 | `Enter` | Select the focused heading |
 
+The heading search is fuzzy, similar to fzf. A heading is a hit when its own
+title contains the letters of the search term in order, close together or at
+the start of words: `labgrd` finds "Labgrid". Separate several terms with
+spaces. Each term must match the heading or one of its parents, so `sre loki`
+finds a "Loki" heading below an "SRE" heading. A term in lower case ignores
+case. The tree shows the matched letters marked and the parents of each hit
+dimmed.
+
 The calendar navigation keys do nothing while you type in an input or while a
 dialog is open. CalDAV events are read-only, so the move and resize keys work
 on Org clock entries only, and only when the write mode allows editing.

@@ -56,6 +56,13 @@ class InvalidSplitTimeError(ValueError):
         super().__init__(f"Invalid split time: {reason}")
 
 
+class NoFreeSlotError(ValueError):
+    def __init__(self, after: datetime, until: datetime) -> None:
+        self.after = after
+        self.until = until
+        super().__init__(f"No free slot between {after.isoformat()} and {until.isoformat()}")
+
+
 class RevisionConflictError(ValueError):
     def __init__(self, expected_revision: str, actual_revision: str) -> None:
         self.expected_revision = expected_revision
@@ -108,6 +115,32 @@ def format_clock_duration(start: datetime, end: datetime) -> str:
     total_minutes = int((end - start).total_seconds() // 60)
     hours, minutes = divmod(total_minutes, 60)
     return f"{hours}:{minutes:02d}"
+
+
+def find_free_slot(
+    after: datetime,
+    duration: timedelta,
+    busy: list[tuple[datetime, datetime]],
+    until: datetime,
+) -> datetime | None:
+    """Return the earliest start at or after `after` for a free slot of `duration`.
+
+    `busy` holds the start and end of every existing clock, in any order. A
+    slot may touch a busy range but not overlap it. The slot must end by
+    `until`; return None when no such slot exists.
+    """
+
+    candidate = after
+    for start, end in sorted(busy):
+        if end <= candidate:
+            continue
+        if start >= candidate + duration:
+            # Ranges are sorted by start, so no later range can overlap.
+            break
+        candidate = end
+    if candidate + duration > until:
+        return None
+    return candidate
 
 
 def format_clock_line(indent: str, start: datetime, end: datetime) -> str:
@@ -231,7 +264,14 @@ class OrgWriter:
         expected_revision: str,
         duration_minutes: int,
     ) -> ClockEntry:
-        """Insert a new CLOCK line of the given length after the anchor line."""
+        """Insert a new CLOCK line of the given length after the anchor line.
+
+        The new entry starts at the anchor's end when that time is free.
+        Otherwise it takes the next gap that holds the whole duration on the
+        same day. Clocks of all configured files count as busy, because they
+        all record the time of one person. Raise NoFreeSlotError when the
+        rest of the day has no such gap.
+        """
 
         if duration_minutes <= 0:
             raise ValueError("duration_minutes must be positive")
@@ -246,8 +286,21 @@ class OrgWriter:
         if parsed is None:
             raise ClockNotFoundError(clock_id)
 
-        new_start = parsed.entry.end
-        new_end = new_start + timedelta(minutes=duration_minutes)
+        duration = timedelta(minutes=duration_minutes)
+        anchor_end = parsed.entry.end.astimezone(reader.timezone)
+        day_end = datetime.combine(
+            anchor_end.date() + timedelta(days=1), datetime.min.time(), reader.timezone
+        )
+        others, _ = reader.list_clocks(start=anchor_end, end=day_end)
+        new_start = find_free_slot(
+            anchor_end,
+            duration,
+            [(clock.start, clock.end) for clock in others],
+            day_end,
+        )
+        if new_start is None:
+            raise NoFreeSlotError(anchor_end, day_end)
+        new_end = new_start + duration
 
         indent = parsed.line[: len(parsed.line) - len(parsed.line.lstrip())]
         new_text = format_clock_line(indent, new_start, new_end)

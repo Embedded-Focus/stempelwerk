@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -12,10 +12,12 @@ from stempelwerk.org_writer import (
     HeadingNotFoundError,
     InvalidHeadingTitleError,
     InvalidSplitTimeError,
+    NoFreeSlotError,
     OrgWriter,
     RevisionConflictError,
     TextEdit,
     backup_created_at,
+    find_free_slot,
     format_clock_duration,
     format_clock_timestamp,
     list_backups,
@@ -1354,3 +1356,104 @@ def test_move_clock_unknown_clock_or_target_raises(tmp_path: Path) -> None:
         )
 
     assert org_file.read_bytes() == before
+
+
+VIENNA = ZoneInfo("Europe/Vienna")
+
+
+def _at(hour: int, minute: int = 0) -> datetime:
+    return datetime(2026, 7, 31, hour, minute, tzinfo=VIENNA)
+
+
+def test_find_free_slot_starts_at_after_when_free() -> None:
+    busy = [(_at(10, 30), _at(11))]
+
+    assert find_free_slot(_at(10), timedelta(minutes=30), busy, _at(23)) == _at(10)
+
+
+def test_find_free_slot_skips_gaps_that_are_too_short() -> None:
+    # The 15-minute gap between 10:30 and 10:45 is too short.
+    busy = [(_at(10, 45), _at(11, 30)), (_at(10), _at(10, 30))]
+
+    assert find_free_slot(_at(10), timedelta(minutes=30), busy, _at(23)) == _at(11, 30)
+
+
+def test_find_free_slot_handles_nested_and_overlapping_ranges() -> None:
+    busy = [(_at(10), _at(12)), (_at(10, 30), _at(11)), (_at(11, 45), _at(12, 15))]
+
+    assert find_free_slot(_at(10), timedelta(minutes=30), busy, _at(23)) == _at(12, 15)
+
+
+def test_find_free_slot_returns_none_when_the_slot_would_pass_the_limit() -> None:
+    busy = [(_at(10), _at(22, 45))]
+
+    assert find_free_slot(_at(10), timedelta(minutes=30), busy, _at(23)) is None
+    assert find_free_slot(_at(10), timedelta(minutes=15), busy, _at(23)) == _at(22, 45)
+
+
+def test_append_clock_uses_the_next_free_slot_after_later_entries(tmp_path: Path) -> None:
+    reader, org_file = _reader(
+        tmp_path,
+        "* Work\n"
+        "CLOCK: [2026-07-31 Fri 09:00]--[2026-07-31 Fri 10:00] =>  1:00\n"
+        "* Meeting\n"
+        "CLOCK: [2026-07-31 Fri 10:00]--[2026-07-31 Fri 10:30] =>  0:30\n"
+        "CLOCK: [2026-07-31 Fri 10:45]--[2026-07-31 Fri 11:30] =>  0:45\n",
+    )
+    clocks, _ = reader.list_clocks(start=_at(0), end=_at(23))
+    work = next(c for c in clocks if c.heading_title == "Work")
+
+    appended = OrgWriter().append_clock(
+        reader, work.id, expected_revision=work.revision, duration_minutes=30
+    )
+
+    assert (appended.start, appended.end) == (_at(11, 30), _at(12))
+    assert appended.heading_id == work.heading_id
+    assert org_file.read_text(encoding="utf-8").startswith(
+        "* Work\n"
+        "CLOCK: [2026-07-31 Fri 09:00]--[2026-07-31 Fri 10:00] =>  1:00\n"
+        "CLOCK: [2026-07-31 Fri 11:30]--[2026-07-31 Fri 12:00] =>  0:30\n"
+    )
+
+
+def test_append_clock_counts_clocks_of_other_files_as_busy(tmp_path: Path) -> None:
+    work_file = tmp_path / "work.org"
+    work_file.write_text(
+        "* Work\nCLOCK: [2026-07-31 Fri 09:00]--[2026-07-31 Fri 10:00] =>  1:00\n",
+        encoding="utf-8",
+    )
+    other_file = tmp_path / "other.org"
+    other_file.write_text(
+        "* Other\nCLOCK: [2026-07-31 Fri 10:00]--[2026-07-31 Fri 10:20] =>  0:20\n",
+        encoding="utf-8",
+    )
+    reader = OrgReader(
+        [OrgFileConfig(id="work", path=work_file), OrgFileConfig(id="other", path=other_file)],
+        timezone="Europe/Vienna",
+    )
+    work = reader.list_clocks(start=_at(0), end=_at(23), file_ids=["work"])[0][0]
+
+    appended = OrgWriter().append_clock(
+        reader, work.id, expected_revision=work.revision, duration_minutes=30
+    )
+
+    assert (appended.start, appended.end) == (_at(10, 20), _at(10, 50))
+
+
+def test_append_clock_rejects_a_full_day_and_leaves_the_file_unchanged(tmp_path: Path) -> None:
+    text = (
+        "* Work\n"
+        "CLOCK: [2026-07-31 Fri 09:00]--[2026-07-31 Fri 10:00] =>  1:00\n"
+        "* Late\n"
+        "CLOCK: [2026-07-31 Fri 10:00]--[2026-07-31 Fri 23:45] => 13:45\n"
+    )
+    reader, org_file = _reader(tmp_path, text)
+    clocks, _ = reader.list_clocks(start=_at(0), end=_at(23))
+    work = next(c for c in clocks if c.heading_title == "Work")
+
+    with pytest.raises(NoFreeSlotError):
+        OrgWriter().append_clock(
+            reader, work.id, expected_revision=work.revision, duration_minutes=30
+        )
+
+    assert org_file.read_text(encoding="utf-8") == text

@@ -1388,7 +1388,7 @@ def test_post_clock_append_writes_new_line_and_returns_entry(tmp_path: Path, mon
         "** Implementation\n"
         "  CLOCK: [2026-07-31 Fri 09:00]--[2026-07-31 Fri 10:45] =>  1:45\n"
         "** Review\n"
-        "CLOCK: [2026-07-31 Fri 11:00]--[2026-07-31 Fri 11:30] =>  0:30\n",
+        "CLOCK: [2026-07-31 Fri 13:00]--[2026-07-31 Fri 13:30] =>  0:30\n",
     )
     client = TestClient(create_app())
     window = {"start": "2026-07-31T00:00:00+02:00", "end": "2026-08-01T00:00:00+02:00"}
@@ -1416,7 +1416,7 @@ def test_post_clock_append_writes_new_line_and_returns_entry(tmp_path: Path, mon
         "  CLOCK: [2026-07-31 Fri 09:00]--[2026-07-31 Fri 10:45] =>  1:45\n"
         "  CLOCK: [2026-07-31 Fri 10:45]--[2026-07-31 Fri 11:15] =>  0:30\n"
         "** Review\n"
-        "CLOCK: [2026-07-31 Fri 11:00]--[2026-07-31 Fri 11:30] =>  0:30\n"
+        "CLOCK: [2026-07-31 Fri 13:00]--[2026-07-31 Fri 13:30] =>  0:30\n"
     )
 
     after = client.get("/api/v1/clocks", params=window).json()
@@ -1508,6 +1508,33 @@ def test_post_clock_append_rejects_when_emacs_write_mode(tmp_path: Path, monkeyp
 
     assert response.status_code == 422
     assert response.json()["detail"]["code"] == "emacs_not_supported"
+
+
+def test_post_clock_append_returns_no_free_slot_when_the_day_is_full(
+    tmp_path: Path, monkeypatch
+) -> None:
+    text = (
+        "* Work\n"
+        "CLOCK: [2026-07-31 Fri 09:00]--[2026-07-31 Fri 10:00] =>  1:00\n"
+        "CLOCK: [2026-07-31 Fri 10:00]--[2026-07-31 Fri 23:59] => 13:59\n"
+    )
+    org_file = _configure_work_file(tmp_path, monkeypatch, text)
+    client = TestClient(create_app())
+    window = {"start": "2026-07-31T00:00:00+02:00", "end": "2026-08-01T00:00:00+02:00"}
+    clock = next(
+        c
+        for c in client.get("/api/v1/clocks", params=window).json()["clocks"]
+        if c["start"] == "2026-07-31T09:00:00+02:00"
+    )
+
+    response = client.post(
+        f"/api/v1/clocks/{clock['id']}/append",
+        json={"expected_revision": clock["revision"]},
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "no_free_slot"
+    assert org_file.read_text(encoding="utf-8") == text
 
 
 # --- CalDAV events endpoint ---

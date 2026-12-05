@@ -30,6 +30,7 @@ from stempelwerk.org_writer import (
     HeadingNotFoundError,
     InvalidHeadingTitleError,
     InvalidSplitTimeError,
+    NoFreeSlotError,
     OrgWriter,
     RevisionConflictError,
     backup_created_at,
@@ -321,6 +322,15 @@ def append_clock(clock_id: str, payload: ClockAppendRequest) -> ClockEntry:
             error.actual_revision,
         )
         raise HTTPException(status_code=409, detail={"code": "revision_conflict"}) from error
+    except NoFreeSlotError as error:
+        logger.warning(
+            "Rejected append after clock %s: no free %d-minute slot between %s and %s",
+            clock_id,
+            _APPEND_DURATION_MINUTES,
+            error.after.isoformat(),
+            error.until.isoformat(),
+        )
+        raise HTTPException(status_code=422, detail={"code": "no_free_slot"}) from error
     except FileNotFoundError as error:
         logger.warning("Rejected append after clock %s: %s", clock_id, error)
         raise HTTPException(status_code=422, detail=str(error)) from error

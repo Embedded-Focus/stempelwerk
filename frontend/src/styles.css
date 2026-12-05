@@ -430,6 +430,11 @@ body {
   border-radius: 2px;
 }
 
+/* Yellow turns gray on the blue background of a selected row. */
+.heading-tree-selected > .heading-tree-node-row .heading-tree-match {
+  background: rgb(255 255 255 / 30%);
+}
+
 .heading-tree-empty {
   margin: 0;
   color: color-mix(in srgb, CanvasText 70%, transparent);
